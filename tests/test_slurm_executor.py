@@ -139,12 +139,12 @@ class TestCommandLine(unittest.TestCase):
 
 
 class TestControllerScript(unittest.TestCase):
-    def run_controller(self, code: int):
+    def run_controller(self, code: int, extra_env: dict | None = None):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             calls = tmp / "sbatch_calls.txt"
             fake_sbatch = tmp / "sbatch"
-            fake_sbatch.write_text(f'#!/bin/bash\necho "$@" >> {calls}\n')
+            fake_sbatch.write_text(f'#!/bin/bash\necho "account=${{SBATCH_ACCOUNT:-}} $@" >> {calls}\n')
             fake_sbatch.chmod(0o755)
             (tmp / "w").mkdir()
             (tmp / "w" / "sim_job_id").write_text("4242\n")
@@ -152,7 +152,7 @@ class TestControllerScript(unittest.TestCase):
             fake_python.write_text(f'#!/bin/bash\necho "$@" > {tmp / "py_args.txt"}\nexit {code}\n')
             fake_python.chmod(0o755)
             env = {"PATH": "/usr/bin:/bin", "PYTHON": str(fake_python), "SBATCH": str(fake_sbatch),
-                   "SLURM_SUBMIT_DIR": str(tmp)}
+                   "SLURM_SUBMIT_DIR": str(tmp), **(extra_env or {})}
             out = subprocess.run(["bash", str(REPO / "slurm" / "al_controller.sbatch"), "--task", "pd",
                                   "--workdir", "w"], env=env, capture_output=True, text=True)
             return (out.returncode, calls.read_text() if calls.exists() else "",
@@ -164,6 +164,12 @@ class TestControllerScript(unittest.TestCase):
         self.assertIn("--dependency=afterany:4242", calls)
         self.assertIn("slurm/al_controller.sbatch --task pd --workdir w", calls)
         self.assertIn("run --executor slurm --task pd --workdir w", py_args)
+
+    def test_resubmits_keep_the_account(self):
+        _, calls, _ = self.run_controller(4, {"SLURM_JOB_ACCOUNT": "adeshwal"})
+        self.assertIn("account=adeshwal --export=ALL --dependency=afterany:4242", calls)
+        _, calls, _ = self.run_controller(4, {"SLURM_JOB_ACCOUNT": "adeshwal", "SBATCH_ACCOUNT": "other"})
+        self.assertIn("account=other ", calls)
 
     def test_stops_when_finished_or_failed(self):
         self.assertEqual(self.run_controller(0)[:2], (0, ""))

@@ -6,7 +6,7 @@
 #   The controller holds no resources while karst runs; every step is resumable (state in the workdir).
 #
 #   mkdir -p slurm_logs
-#   sbatch slurm/al_controller.sbatch --task pd --workdir runs/replay_B --pool csv --labeler csv ... \
+#   sbatch -A adeshwal slurm/al_controller.sbatch --task pd --workdir runs/replay_B --pool csv --labeler csv ... \
 #          --sim-sbatch-args "-p msismall"
 #
 # All arguments go to `run_al.py run --executor slurm`. Exit codes of run_al.py:
@@ -35,6 +35,11 @@ if [ -z "${PYTHON:-}" ]; then
     PYTHON="$ENV_DIR/bin/python"
 fi
 export HF_HUB_OFFLINE=1          # compute nodes: TabICL reads the checkpoint prefetched by setup_msi.sh
+# Keep the account this job was submitted with (sbatch -A ...) for the resubmitted controller and the
+# simulation arrays: sbatch reads SBATCH_ACCOUNT like -A, and every sbatch below inherits it.
+if [ -z "${SBATCH_ACCOUNT:-}" ] && [ -n "${SLURM_JOB_ACCOUNT:-}" ]; then
+    export SBATCH_ACCOUNT=$SLURM_JOB_ACCOUNT
+fi
 SBATCH=${SBATCH:-sbatch}
 SCRIPT=${PNM_AL_CTL_SCRIPT:-slurm/al_controller.sbatch}
 STEPS=${PNM_AL_STEPS:-0}

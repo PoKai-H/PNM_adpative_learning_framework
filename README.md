@@ -101,13 +101,16 @@ controller job ── label finished runs → fit → select → sbatch --array 
 ```
 
 ```bash
-sbatch slurm/al_controller.sbatch --task pd --workdir runs/pd_gp ... --sim-sbatch-args "-p msismall"
+sbatch -A adeshwal slurm/al_controller.sbatch --task pd --workdir runs/pd_gp ... --sim-sbatch-args "-p msismall"
 ```
 
 - Each array task runs one `run.sh` (karst + `DONE`/`FAILED` marker) with the resources of `slurm/karst_sim.sbatch`
   (15 GB, 96 h, as the original runs). `--sim-max-parallel N` limits running simulations (`--array=...%N`).
 - A simulation whose array task ended without a marker (walltime, memory) is recorded as failed, with the reason.
 - Every step is resumable: if the chain breaks, `sbatch slurm/al_controller.sbatch` with the same arguments again.
+- The account (`-A`) of the first controller job is kept for every later controller and simulation array
+  (the controller exports `SBATCH_ACCOUNT`). Other options of the first `sbatch` (`-p`, `--time`) are not:
+  put the partition for the simulations in `--sim-sbatch-args`.
   If the array is still queued or running, the step only waits for it (no second submission).
 - `python run_al.py status <workdir>` shows the current simulation job; logs are in `<workdir>/slurm_logs/`.
 
@@ -181,7 +184,7 @@ bash tools/smoke_test.sh           # both
 COMMON="--task pd --pool csv --init-points 4 --init-seeds 21 22 23 --seeds 21 22 23 --split-seed 0 \
         --batch-size 2 --max-rounds 3 --map-change-tol 0 --labeler csv --surrogate dirichlet_gp --acquisition bald"
 python run_al.py run --workdir runs/replay_A $COMMON --simulator lookup                 # A: seconds, login node is fine
-sbatch slurm/al_controller.sbatch --workdir runs/replay_B $COMMON --sim-sbatch-args "-p msismall"   # B: real karst
+sbatch -A adeshwal slurm/al_controller.sbatch --workdir runs/replay_B $COMMON --sim-sbatch-args "-p msismall"   # B: real karst
 python run_al.py status runs/replay_B                                                   # while it runs
 python run_al.py compare runs/replay_A runs/replay_B                                    # when B is finished
 ```

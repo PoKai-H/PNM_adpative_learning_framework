@@ -18,6 +18,8 @@
 #     KARST_DIR         karst install folder (default: ../pnm_install/karst-3.0-fracture-redissolution_rediss-lagged-precipitation)
 #     SMOKE_KARST_BIN   binary to test in level 1 (default: $KARST_DIR/bin/karst)
 #     PYTHON            python of the framework env (default: ./env/bin/python)
+#     SBATCH_ACCOUNT    Slurm account for every job (default: adeshwal; sbatch reads it like -A, and the
+#                       controller and its simulation arrays inherit it)
 #     SIM_SBATCH_ARGS   extra sbatch options for the simulation jobs (default: "--time=00:05:00 --mem=1G")
 #     CTL_SBATCH_ARGS   extra sbatch options for the first controller job (default: "--time=00:20:00 --mem=4G")
 #     SMOKE_WAIT_MIN    how long level 2 waits for the chain to finish (default: 60 minutes)
@@ -36,6 +38,7 @@ PYTHON=${PYTHON:-$REPO/env/bin/python}
 SIM_SBATCH_ARGS=${SIM_SBATCH_ARGS:---time=00:05:00 --mem=1G}
 CTL_SBATCH_ARGS=${CTL_SBATCH_ARGS:---time=00:20:00 --mem=4G}
 SMOKE_WAIT_MIN=${SMOKE_WAIT_MIN:-60}
+export SBATCH_ACCOUNT=${SBATCH_ACCOUNT:-adeshwal}
 SMOKE_DIR=${SMOKE_DIR:-$REPO/smoke/$(date +%Y%m%d_%H%M%S)}
 
 ok()   { printf '\033[1;32m  OK\033[0m   %s\n' "$*"; }
@@ -150,7 +153,7 @@ level_slurm() {
           --karst-cmd "$PYTHON $REPO/tools/karst_stub.py" --sim-sbatch-args "$SIM_SBATCH_ARGS") \
         || { bad "sbatch of the controller failed"; return; }
     job=${job%%;*}
-    ok "submitted controller job $job (B: $b)"
+    ok "submitted controller job $job (account $SBATCH_ACCOUNT, B: $b)"
     info "waiting up to $SMOKE_WAIT_MIN min; progress: $PYTHON run_al.py status $b"
 
     local deadline=$((SECONDS + 60 * SMOKE_WAIT_MIN)) idle=0 finished=""
