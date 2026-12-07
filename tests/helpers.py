@@ -18,7 +18,7 @@ REPLAY = dict(task="pd", pool="csv", init_points=8, init_seeds=[21, 22], seeds=[
 
 
 def replay_learner(workdir: Path, simulator: str = "karst", workers: int = 4, run_timeout: float | None = None,
-                   **overrides) -> ActiveLearner:
+                   slurm=None, **overrides) -> ActiveLearner:
     settings = Settings(**(REPLAY | {"simulator": simulator} | overrides))
     return ActiveLearner(get_task("pd"), settings, workdir, karst_cmd=STUB if simulator == "karst" else None,
-                         workers=workers, run_timeout=run_timeout)
+                         workers=workers, run_timeout=run_timeout, slurm=slurm)

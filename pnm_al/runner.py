@@ -1,4 +1,5 @@
-"""Run simulations in parallel inside the current allocation (one Slurm job, many cores).
+"""Run simulations: in parallel inside the current allocation (``execute``), or as one Slurm job
+array per round (``submit_array``; the AL controller then waits for it and resumes).
 
 Every run directory gets a ``run.sh`` that leaves a marker: ``DONE`` on exit code 0,
 ``FAILED`` (with the reason) otherwise. Runs that already have ``DONE`` are not repeated,
@@ -8,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shlex
 import signal
 import subprocess
 import time
@@ -24,7 +26,7 @@ cd "$(dirname "${{BASH_SOURCE[0]}}")" || exit 99
 rm -f DONE FAILED
 {command}
 rc=$?
-if [ "$rc" -eq 0 ]; then touch DONE; else echo "exit code $rc" > FAILED; fi
+if [ "$rc" -eq 0 ]; then echo "$SECONDS" > DONE; else echo "exit code $rc" > FAILED; fi
 exit "$rc"
 """
 
@@ -45,7 +47,8 @@ def write_run_script(run_dir: Path, command: str) -> Path:
 
 def outcome(run_dir: Path) -> RunResult | None:
     if (run_dir / "DONE").exists():
-        return RunResult("done", None, "already finished")
+        text = (run_dir / "DONE").read_text().strip()          # run.sh writes the runtime in seconds
+        return RunResult("done", float(text) if text.isdigit() else None, "already finished")
     if (run_dir / "FAILED").exists():
         return RunResult("failed", None, (run_dir / "FAILED").read_text().strip())
     return None
@@ -98,3 +101,41 @@ def execute(run_dirs: Sequence[Path], command: str | None, workers: int,
         n_failed = sum(results[d].status == "failed" for d in todo)
         log.info("%d simulations finished, %d failed", len(todo) - n_failed, n_failed)
     return results
+
+
+# ------------------------------------------------------------------ Slurm job arrays
+@dataclass
+class SlurmConfig:
+    """How simulations are submitted when the AL loop runs as a chain of small controller jobs."""
+    template: Path                          # sbatch script; gets the run-dir list file as $1
+    max_parallel: int | None = None         # --array=...%N
+    sbatch_args: tuple[str, ...] = ()       # extra sbatch options, e.g. ("--partition=msismall",)
+    sbatch: str = os.environ.get("SBATCH", "sbatch")
+    squeue: str = os.environ.get("SQUEUE", "squeue")
+
+
+def submit_array(run_dirs: Sequence[Path], command: str, list_file: Path, log_dir: Path,
+                 cfg: SlurmConfig) -> str:
+    """Write run.sh in every run dir and submit them as one job array; returns the job id."""
+    for run_dir in run_dirs:
+        write_run_script(run_dir, command)
+    list_file.parent.mkdir(parents=True, exist_ok=True)
+    list_file.write_text("".join(f"{Path(d).resolve()}\n" for d in run_dirs))   # array tasks may start elsewhere
+    log_dir = log_dir.resolve()
+    log_dir.mkdir(parents=True, exist_ok=True)
+    array = f"0-{len(run_dirs) - 1}" + (f"%{cfg.max_parallel}" if cfg.max_parallel else "")
+    args = [*shlex.split(cfg.sbatch), "--parsable", f"--array={array}", f"--output={log_dir}/karst_%A_%a.out",
+            *cfg.sbatch_args, str(cfg.template), str(list_file)]
+    proc = subprocess.run(args, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"sbatch failed ({proc.returncode}): {proc.stderr.strip() or proc.stdout.strip()}")
+    job_id = proc.stdout.strip().splitlines()[-1].split(";")[0]
+    log.info("submitted %d simulations as job array %s", len(run_dirs), job_id)
+    return job_id
+
+
+def job_active(job_id: str, cfg: SlurmConfig) -> bool:
+    """True while any task of the job is pending or running (squeue forgets finished jobs)."""
+    proc = subprocess.run([*shlex.split(cfg.squeue), "-h", "-j", job_id, "-o", "%i"],
+                          capture_output=True, text=True)
+    return proc.returncode == 0 and proc.stdout.strip() != ""

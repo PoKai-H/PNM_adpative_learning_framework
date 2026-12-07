@@ -23,6 +23,7 @@ x ──► karst (parallel inside the allocation) ──► labeler ──► (
 | `run_al.py` | Single entry point: `run` / `status` / `predict` / `relabel` / `evaluate` / `compare` |
 | `pnm_al/evaluation.py`, `benchmark.py`, `plot_regime_maps.py` | Evaluation against the CSV ground truth (`curve.csv`), strategy comparison, learning curves and regime maps |
 | `slurm/run_al.sbatch` | One job runs the whole loop and resubmits itself when walltime runs out; `slurm/compare.sbatch` compares strategies |
+| `slurm/al_controller.sbatch`, `slurm/karst_sim.sbatch` | Long simulations: a short controller job per step, each round's simulations as one job array (`--executor slurm`) |
 | `install_pnm_msi.sh` | Builds MUMPS and its libraries, then clones and builds karst outside the repo (see [karst](#karst)) |
 | `simulation_scripts/` | The original batch script and base config that produced the PD CSV |
 | `setup_msi.sh`, `requirements.txt` | One-time setup of the Python environment (pinned versions) |
@@ -90,6 +91,26 @@ defaults to `--cpus-per-task`. When the remaining walltime is too short for anot
 10 minutes before the limit), the job stops and resubmits itself with the same arguments; the next job continues
 from the workdir, and unfinished simulations are rerun.
 
+**Long simulations (200×200 PD): one job array per round.** One simulation needs ~15 GB and up to 96 h
+(`simulation_scripts/batchRun_karst`), so running them inside one allocation does not fit. With
+`--executor slurm` the loop runs as a chain of short controller jobs:
+
+```
+controller job ── label finished runs → fit → select → sbatch --array (slurm/karst_sim.sbatch) → exit 4
+     └── sbatch --dependency=afterany:<array> slurm/al_controller.sbatch ...   (next step, same arguments)
+```
+
+```bash
+sbatch slurm/al_controller.sbatch --task pd --workdir runs/pd_gp ... --sim-sbatch-args "-p msismall"
+```
+
+- Each array task runs one `run.sh` (karst + `DONE`/`FAILED` marker) with the resources of `slurm/karst_sim.sbatch`
+  (15 GB, 96 h, as the original runs). `--sim-max-parallel N` limits running simulations (`--array=...%N`).
+- A simulation whose array task ended without a marker (walltime, memory) is recorded as failed, with the reason.
+- Every step is resumable: if the chain breaks, `sbatch slurm/al_controller.sbatch` with the same arguments again.
+  If the array is still queued or running, the step only waits for it (no second submission).
+- `python run_al.py status <workdir>` shows the current simulation job; logs are in `<workdir>/slurm_logs/`.
+
 **Other commands**:
 
 ```bash
@@ -135,6 +156,40 @@ python run_al.py compare runs/replay_A runs/replay_B                        # ro
 | L1 | B also uses the `csv` labeler | Loop mechanics: completion order, failures, resume, determinism | Locally with `--karst-cmd "python tools/karst_stub.py"` (in the tests); on MSI with the real karst |
 | L2 | Run karst on labeled points and compare labeler output with the CSV | (Pe, DaII) → (Da, G1) mapping, base config, labeler | MSI; compare per-point majorities (`rand()` builds different networks on different platforms) |
 | L3 | B uses the real labeler, compared with A | End to end | Once the classifier exists |
+
+**Smoke test first** (`tools/smoke_test.sh`, minutes instead of days):
+
+```bash
+bash tools/smoke_test.sh karst     # level 1: one PD simulation with the real karst on a 20x20 network, right here
+bash tools/smoke_test.sh slurm     # level 2: the 3-round replay below through sbatch, with the fake karst and tiny jobs
+bash tools/smoke_test.sh           # both
+```
+
+- Level 1 runs the task's exact config (base config + overrides for Pe = 1, DaII = 1, seed 21) with `N_x = N_y = 20`
+  added. It checks the binary and its shared libraries (`ldd`), that karst exits 0, that karst complained only
+  about base-config lines (e.g. `d_min`), and that `time_evolution.out` / `pattern_analysis.out` exist.
+- Level 2 runs A (CSV only), submits the controller chain with `--karst-cmd tools/karst_stub.py` (5-minute, 1 GB
+  simulation jobs; 20-minute controller), waits for it (polling every 30 s, up to `SMOKE_WAIT_MIN`, default 60) and
+  runs `compare`. It checks sbatch, job arrays, `--dependency` chaining, paths, the env and the selection.
+- Test folders go to `smoke/<date_time>/`. Options: `SIM_SBATCH_ARGS`, `CTL_SBATCH_ARGS` (e.g. a partition),
+  `KARST_DIR`, `PYTHON` (see the script header).
+
+**L1 on MSI with the real karst** (3 seeds per point, the benchmark's first split; 3 rounds × 2 points × 3 seeds =
+18 simulations):
+
+```bash
+COMMON="--task pd --pool csv --init-points 4 --init-seeds 21 22 23 --seeds 21 22 23 --split-seed 0 \
+        --batch-size 2 --max-rounds 3 --map-change-tol 0 --labeler csv --surrogate dirichlet_gp --acquisition bald"
+python run_al.py run --workdir runs/replay_A $COMMON --simulator lookup                 # A: seconds, login node is fine
+sbatch slurm/al_controller.sbatch --workdir runs/replay_B $COMMON --sim-sbatch-args "-p msismall"   # B: real karst
+python run_al.py status runs/replay_B                                                   # while it runs
+python run_al.py compare runs/replay_A runs/replay_B                                    # when B is finished
+```
+
+`IDENTICAL` means the points chosen in every round, the simulated (point, seed) pairs and the labels match the
+CSV-only run. With the `csv` labeler the labels come from the CSV, so this checks the pipeline (selection,
+submission, failures, resume), not the physics; a failed simulation shows up as a divergence. To start smaller,
+use `--max-rounds 1` (6 simulations) in a separate pair of workdirs first.
 
 ## Evaluation and benchmark (CSV only, no simulation)
 

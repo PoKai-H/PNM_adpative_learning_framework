@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Single entry point. Every experiment setting is a command-line option.
 
-  run       start or resume an experiment (exit code 0 = finished, 3 = checkpoint: resubmit)
+  run       start or resume an experiment (exit code 0 = finished, 3 = checkpoint: resubmit,
+            4 = simulations submitted / running as a Slurm job array: resume after it, see
+            slurm/al_controller.sbatch)
   status    progress of a workdir
   predict   regime map from all current labels -> CSV
   relabel   label all simulated runs again with another labeler (e.g. the classifier later)
@@ -19,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import shlex
 import sys
 from pathlib import Path
 
@@ -26,11 +29,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from pnm_al.compare import compare_workdirs  # noqa: E402
 from pnm_al.loop import ActiveLearner, Settings, load_settings  # noqa: E402
+from pnm_al.runner import SlurmConfig  # noqa: E402
 from pnm_al.slurm import TimeLeft  # noqa: E402
 from pnm_al.space import parse_box  # noqa: E402
 from tasks import TASKS, get_task  # noqa: E402
 
-EXIT_FINISHED, EXIT_CHECKPOINT = 0, 3
+EXIT_FINISHED, EXIT_CHECKPOINT, EXIT_WAITING = 0, 3, 4
 
 
 def _settings_from_args(a: argparse.Namespace) -> Settings:
@@ -47,6 +51,23 @@ def _settings_from_args(a: argparse.Namespace) -> Settings:
 def _learner_for(workdir: Path, **runtime) -> ActiveLearner:
     settings = load_settings(workdir)
     return ActiveLearner(get_task(settings.task), settings, workdir, **runtime)
+
+
+VALUE_OPTIONS = ("--sim-sbatch-args",)          # their value starts with "-" (sbatch options)
+
+
+def _join_option_values(argv: list[str]) -> list[str]:
+    """`--sim-sbatch-args "-p msismall"` -> `--sim-sbatch-args=-p msismall` (argparse would take "-p ..."
+    for an option of its own)."""
+    out, i = [], 0
+    while i < len(argv):
+        if argv[i] in VALUE_OPTIONS and i + 1 < len(argv):
+            out.append(f"{argv[i]}={argv[i + 1]}")
+            i += 2
+        else:
+            out.append(argv[i])
+            i += 1
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -88,6 +109,13 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--karst-cmd", default=None, help="karst command (default: the task's karst/bin/karst)")
     g.add_argument("--workers", type=int, default=None, help="parallel simulations (default: SLURM_CPUS_PER_TASK)")
     g.add_argument("--run-timeout", type=float, default=None, help="seconds before one simulation is killed")
+    g.add_argument("--executor", default="local", choices=["local", "slurm"],
+                   help="local: run simulations inside this job; slurm: one sbatch job array per round, "
+                        "then exit with code 4 (slurm/al_controller.sbatch resumes after the array)")
+    g.add_argument("--sim-template", type=Path, default=Path("slurm/karst_sim.sbatch"),
+                   help="sbatch script of one simulation (array task); gets the run-dir list as $1")
+    g.add_argument("--sim-max-parallel", type=int, default=None, help="at most N simulations at once (--array=...%%N)")
+    g.add_argument("--sim-sbatch-args", default="", help='extra sbatch options for the simulations, e.g. "-p msismall"')
     g = r.add_argument_group("walltime")
     g.add_argument("--time-left", type=float, default=None, help="seconds left in the job (default: ask squeue)")
     g.add_argument("--round-time-guess", type=float, default=3600.0, help="seconds per round before one was measured")
@@ -106,16 +134,21 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("workdir_a", type=Path)
     c.add_argument("workdir_b", type=Path)
     p.add_argument("-v", "--verbose", action="store_true")
-    a = p.parse_args(argv)
+    a = p.parse_args(_join_option_values(sys.argv[1:] if argv is None else argv))
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
     if a.command == "run":
+        slurm = None
+        if a.executor == "slurm":
+            if not a.sim_template.exists():
+                raise SystemExit(f"--sim-template {a.sim_template} not found")
+            slurm = SlurmConfig(a.sim_template.resolve(), a.sim_max_parallel, tuple(shlex.split(a.sim_sbatch_args)))
         learner = ActiveLearner(get_task(a.task), _settings_from_args(a), a.workdir, karst_cmd=a.karst_cmd,
-                                workers=a.workers, run_timeout=a.run_timeout)
+                                workers=a.workers, run_timeout=a.run_timeout, slurm=slurm)
         result = learner.run(time_left=TimeLeft(a.time_left), round_time_guess=a.round_time_guess)
         print(f"[{result.status}] {result.message}\n{learner.summary()}")
-        return EXIT_CHECKPOINT if result.status == "checkpoint" else EXIT_FINISHED
+        return {"checkpoint": EXIT_CHECKPOINT, "waiting": EXIT_WAITING}.get(result.status, EXIT_FINISHED)
     if a.command == "status":
         print(_learner_for(a.workdir).summary())
     elif a.command == "predict":

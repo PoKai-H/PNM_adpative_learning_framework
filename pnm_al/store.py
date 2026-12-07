@@ -148,5 +148,8 @@ class JsonFile:
     def __setitem__(self, key: str, value: Any) -> None:
         self.data[key] = value
 
+    def get(self, key: str, default: Any = None) -> Any:
+        return self.data.get(key, default)
+
     def save(self) -> None:
         atomic_write_text(self.path, json.dumps(self.data, indent=2))

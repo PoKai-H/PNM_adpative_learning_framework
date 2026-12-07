@@ -98,7 +98,8 @@ class StepResult:
 
 class ActiveLearner:
     def __init__(self, task: Task, settings: Settings, workdir: Path, karst_cmd: str | None = None,
-                 workers: int | None = None, run_timeout: float | None = None) -> None:
+                 workers: int | None = None, run_timeout: float | None = None,
+                 slurm: runner.SlurmConfig | None = None) -> None:
         self.task, self.s = task, settings
         self.workdir = Path(workdir)
         self.workdir.mkdir(parents=True, exist_ok=True)
@@ -113,6 +114,7 @@ class ActiveLearner:
         self.workers = workers or runner.default_workers()
         self.run_timeout = run_timeout
         self._karst_cmd = karst_cmd
+        self.slurm = slurm                  # None: run simulations here; else one job array per round
         self.simulator = self._build_simulator(karst_cmd)
         self.labeler = self.build_labeler(settings.labeler)
         self.acquisition = get_acquisition(settings.acquisition)
@@ -218,7 +220,9 @@ class ActiveLearner:
             if self.state["finished"]:
                 self.update_curve()
                 return StepResult("finished", self.state["finish_reason"])
-            self.execute_pending()
+            waiting = self.execute_pending()
+            if waiting:
+                return StepResult("waiting", waiting)
             self.label_done()
             self.update_curve()
             left = time_left() if time_left is not None else None
@@ -232,22 +236,59 @@ class ActiveLearner:
             if result.status == "finished":
                 self.update_curve()
                 return result
-            self.execute_pending()
+            waiting = self.execute_pending()
+            if waiting:
+                return StepResult("waiting", waiting)
             self.label_done()
             self.state["round_seconds"] = self.state["round_seconds"] + [time.monotonic() - start]
             self.state.save()
 
-    def execute_pending(self) -> None:
+    def execute_pending(self) -> str | None:
+        """Run the pending simulations. Returns None when all of them are finished, or a message when
+        they run as a Slurm job array that has to be waited for (the controller stops and resumes later)."""
         pending = self.store.by_status("pending")
         if pending.empty:
-            return
+            return None
         dirs = [Path(d) for d in pending["run_dir"]]
-        if self._karst_cmd is None and self.s.simulator == "karst" and not self.task.karst_binary.exists():
+        command = self.simulator.command()
+        if command is not None and self._karst_cmd is None and not self.task.karst_binary.exists():
             raise FileNotFoundError(f"no karst binary at {self.task.karst_binary}; set KARST_DIR to the karst "
                                     "install folder (the one with bin/karst) or pass --karst-cmd")
-        results = runner.execute(dirs, self.simulator.command(), self.workers, self.run_timeout)
+        if self.slurm is None or command is None:
+            results = runner.execute(dirs, command, self.workers, self.run_timeout)
+            self._record_results(pending["run_id"], dirs, results)
+            return None
+
+        results = {d: r for d in dirs if (r := runner.outcome(d)) is not None}
+        self._record_results([i for i, d in zip(pending["run_id"], dirs) if d in results],
+                             [d for d in dirs if d in results], results)
+        open_runs = [(i, d) for i, d in zip(pending["run_id"], dirs) if d not in results]
+        if not open_runs:
+            return None
+        job = self.state.get("sim_job") or {}
+        if job and runner.job_active(job["job_id"], self.slurm):
+            return f"waiting for simulation job {job['job_id']} ({len(open_runs)} runs not finished)"
+        lost = [(i, d) for i, d in open_runs if i in set(job.get("run_ids", []))]
+        if lost:                                  # the job ended without leaving a marker: time / memory limit?
+            message = f"simulation job {job['job_id']} ended without DONE/FAILED (walltime or memory limit?)"
+            self.store.update_many({i: {"status": "failed", "warnings": message} for i, _ in lost})
+            for _, d in lost:
+                (d / "FAILED").write_text(message + "\n")
+        todo = [(i, d) for i, d in open_runs if (i, d) not in lost]
+        if not todo:
+            return None
+        r = self.state["round"]
+        job_id = runner.submit_array([d for _, d in todo], command,
+                                     self.workdir / "sims" / f"round_{r:03d}" / "runs.txt",
+                                     self.workdir / "slurm_logs", self.slurm)
+        self.state["sim_job"] = {"job_id": job_id, "run_ids": [i for i, _ in todo], "round": r}
+        self.state.save()
+        (self.workdir / "sim_job_id").write_text(job_id + "\n")      # for the controller's --dependency
+        return f"submitted {len(todo)} simulations of round {r} as job {job_id}"
+
+    def _record_results(self, run_ids, dirs: list[Path], results: dict[Path, runner.RunResult]) -> None:
         updates = {}
-        for run_id, run_dir in zip(pending["run_id"], dirs):
+        for run_id, run_dir in zip(run_ids, dirs):
             res = results[run_dir]
             fields = {"runtime_s": "" if res.runtime_s is None else round(res.runtime_s, 2)}
             problems = self.simulator.check(run_dir) if res.status == "done" else []
@@ -547,6 +588,9 @@ class ActiveLearner:
             top = label_counts.argmax(axis=1)
             lines.append("points by majority regime: " + ", ".join(
                 f"{c}={int((top == k).sum())}" for k, c in enumerate(self.task.classes)))
+        job = self.state.get("sim_job")
+        if job and counts.get("pending", 0):
+            lines.append(f"simulation job: {job['job_id']} (round {job['round']}, {len(job['run_ids'])} runs)")
         if self.state["map_changes"]:
             lines.append("map change per round: " + ", ".join(f"{c:.4f}" for c in self.state["map_changes"]))
         return "\n".join(lines)
