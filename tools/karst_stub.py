@@ -2,7 +2,8 @@
 """Fake karst for testing without the real simulator.
 
 Same command line (``-C config.txt -V single_run -P 0``) and the same file contract:
-  * parses config.txt with karst's rules and karst's real key list (karst/src/setup.cc),
+  * parses config.txt with karst's rules and karst's key list ($KARST_DIR/src/setup.cc if it
+    exists, else the copy in tests/fixtures/karst_setup.cc),
     reporting unknown keys on stderr as "Problem with parsing name ..." like karst does,
   * writes time_evolution.out and pattern_analysis.out in karst's column layout.
 The outputs follow a toy regime rule in (Da, G1) so the placeholder labeler gets
@@ -25,6 +26,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
+SETUP_CC = Path(os.environ.get("KARST_DIR", "/nonexistent")).expanduser() / "src" / "setup.cc"
+if not SETUP_CC.exists():
+    SETUP_CC = REPO / "tests" / "fixtures" / "karst_setup.cc"
 from pnm_al.karst_io import PATTERN_COLUMNS, TIME_EVOLUTION_COLUMNS, known_config_keys, parse_karst_config  # noqa: E402
 
 
@@ -46,7 +50,7 @@ def main() -> int:
     args, _ = ap.parse_known_args()
 
     text = Path(args.config).read_text()
-    values, problems = parse_karst_config(text, known_config_keys(REPO / "karst" / "src" / "setup.cc"))
+    values, problems = parse_karst_config(text, known_config_keys(SETUP_CC))
     for name, value in values.items():
         print(f"Setting {name} = {value}", file=sys.stderr)
     for problem in problems:

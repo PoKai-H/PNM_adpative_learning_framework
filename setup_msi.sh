@@ -3,8 +3,8 @@
 #
 #   bash setup_msi.sh
 #
-# karst itself is NOT built here (the collaborators have their own build procedure).
-# Afterwards either put the binary at karst/bin/karst or pass --karst-cmd /path/to/karst.
+# karst itself is NOT built here: build it with install_pnm_msi.sh. The PD task finds it in $KARST_DIR
+# (default: ../pnm_install/karst-3.0-fracture-redissolution_rediss-lagged-precipitation next to this repo).
 #
 # Options (environment variables):
 #   PYTHON_MODULE    module to load first, e.g. "python3/3.11.x" (check `module avail python`)
@@ -51,11 +51,12 @@ fi
 if [ "${SKIP_TESTS:-0}" != 1 ]; then
     "$ENV_PY" -m unittest discover -s tests       # uses the fake karst, no real karst needed
 fi
-if [ -x "$REPO/karst/bin/karst" ]; then
-    echo "karst binary found: $REPO/karst/bin/karst"
+KARST_DIR=${KARST_DIR:-$(dirname "$REPO")/pnm_install/karst-3.0-fracture-redissolution_rediss-lagged-precipitation}
+if [ -x "$KARST_DIR/bin/karst" ]; then
+    echo "karst binary found: $KARST_DIR/bin/karst"
 else
-    echo "NOTE: no karst/bin/karst yet. Build karst with the collaborators' procedure, then copy or link"
-    echo "      the binary to karst/bin/karst, or pass --karst-cmd /path/to/karst to run_al.py."
+    echo "NOTE: no karst at $KARST_DIR/bin/karst yet. Build it with install_pnm_msi.sh, or set KARST_DIR"
+    echo "      to the karst folder (the one with bin/karst)."
 fi
 echo
 echo "done. Jobs use this env automatically (slurm/run_al.sbatch looks for $ENV_DIR);"

@@ -14,12 +14,17 @@ Markers (optional):
 
   python plot_regime_maps.py --bench runs/bench --split-seed 0
   python plot_regime_maps.py --bench runs/bench --split-seed 3 --rounds 1 2 3 4 -o maps.png
+  # only some surrogates / variants / acquisitions (names as in the folder: tabicl, tabicl-single, ...)
+  python plot_regime_maps.py --bench runs/bench --surrogates dirichlet_gp tabicl-single --acquisitions bald entropy
+  # or pick folders directly, shell-style patterns allowed
+  python plot_regime_maps.py --bench runs/bench --configs "tabicl*" "dirichlet_gp__bald__*"
 
-Run benchmark.py first; the configurations are the <surrogate>__<acquisition>__<batch> folders.
+Run benchmark.py first; the configurations are the <surrogate>[-<variant>]__<acquisition>__<batch> folders.
 """
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import sys
 from pathlib import Path
 
@@ -86,8 +91,35 @@ def predictions(workdir: Path, rounds: list[int], truth: Truth, model_only: bool
         bal = curve.get(f"{prefix}balanced_accuracy", nan)
         acc = curve.get(f"{prefix}accuracy", nan)
         scores = {int(k): (b, c) for k, b, c in zip(curve["round"], bal, acc)}
-    label = f"{settings.surrogate} + {settings.acquisition}\n({settings.batch_strategy})"
+    surrogate = workdir.parent.name.split("__")[0]           # incl. -<variant> from benchmark.py
+    label = f"{surrogate} + {settings.acquisition}\n({settings.batch_strategy})"
     return out, scores, label
+
+
+def select_configs(bench: Path, patterns: list[str] | None = None, surrogates: list[str] | None = None,
+                   acquisitions: list[str] | None = None, batches: list[str] | None = None) -> list[str]:
+    """Configuration folders of a benchmark matching the selection (in --configs order, else sorted)."""
+    available = sorted(d.name for d in bench.glob("*__*__*") if d.is_dir())
+    if patterns:
+        chosen = []
+        for pat in patterns:
+            hits = [c for c in available if fnmatch.fnmatchcase(c, pat)]
+            if not hits:
+                raise SystemExit(f"--configs {pat!r} matches no folder in {bench}; available: {available}")
+            chosen += [c for c in hits if c not in chosen]
+    else:
+        chosen = available
+    keep = []
+    for c in chosen:
+        surrogate, acquisition, batch = c.split("__", 2)
+        if surrogates and surrogate not in surrogates:
+            continue
+        if acquisitions and acquisition not in acquisitions:
+            continue
+        if batches and batch not in batches:
+            continue
+        keep.append(c)
+    return keep
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -95,7 +127,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--bench", type=Path, default=Path("runs/bench"), help="benchmark.py --out folder")
     p.add_argument("--split-seed", type=int, default=0, help="which split to draw (maps differ per split)")
     p.add_argument("--configs", nargs="+", default=None,
-                   help="configuration folders to draw (default: all <surrogate>__<acq>__<batch> in --bench)")
+                   help="configuration folders to draw, in this order; shell-style patterns allowed, e.g. 'tabicl*' "
+                        "(default: all <surrogate>[-<variant>]__<acq>__<batch> in --bench)")
+    p.add_argument("--surrogates", nargs="+", default=None,
+                   help="only these surrogates, variant included as in the folder name (e.g. dirichlet_gp tabicl-single)")
+    p.add_argument("--acquisitions", nargs="+", default=None, help="only these acquisitions (e.g. bald entropy)")
+    p.add_argument("--batch-strategies", nargs="+", default=None, help="only these batch strategies (e.g. top_k)")
     p.add_argument("--rounds", type=int, nargs="+", default=list(range(1, 9)))
     p.add_argument("--row-param", default="DaII", help="parameter on the rows of every panel")
     p.add_argument("--col-param", default="Pe", help="parameter on the columns of every panel")
@@ -113,7 +150,10 @@ def main(argv: list[str] | None = None) -> int:
     from matplotlib.lines import Line2D
     from matplotlib.patches import Patch, Rectangle
 
-    configs = a.configs or sorted(d.name for d in a.bench.glob("*__*__*") if d.is_dir())
+    configs = select_configs(a.bench, a.configs, a.surrogates, a.acquisitions, a.batch_strategies)
+    if not configs:
+        available = sorted(d.name for d in a.bench.glob("*__*__*") if d.is_dir())
+        raise SystemExit(f"no configuration in {a.bench} matches the selection; available: {available}")
     workdirs = [a.bench / c / f"split_{a.split_seed:03d}" for c in configs]
     missing = [str(w) for w in workdirs if not (w / "settings.json").exists()]
     if missing:

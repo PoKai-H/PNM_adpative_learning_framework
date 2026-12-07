@@ -10,6 +10,11 @@ All scores take posterior samples of class probabilities ``P`` with shape
 * ``margin``  – 1 - (p_top1 - p_top2) of the mean prediction; large right on a boundary.
 * ``random``  – uniform baseline (for comparisons).
 
+Exploration term (``explore_weight`` > 0, see :func:`add_exploration`): the score used for selection
+becomes  score / max(score) + w * d / max(d),  d = distance (unit space) to the nearest labeled point.
+Ensemble uncertainty (TabICL, RF) does not grow away from the data, so without it a region behind a
+single known class is never visited; the term adds the "far from data = uncertain" part a GP has.
+
 Batch strategies (``[acquisition].batch_strategy``):
 
 * ``diverse`` – greedy picks with a distance penalty so a batch spreads along the boundary (default).
@@ -59,6 +64,39 @@ def get_acquisition(name: str) -> Callable[..., np.ndarray]:
     if name not in ACQUISITIONS:
         raise ValueError(f"unknown acquisition {name!r}; choose one of {sorted(ACQUISITIONS)}")
     return ACQUISITIONS[name]
+
+
+def distance_to_labeled(X_unit: np.ndarray, labeled_unit: np.ndarray) -> np.ndarray:
+    """Distance of every candidate to its nearest labeled point (unit space); inf without labeled points."""
+    X_unit, labeled_unit = np.asarray(X_unit, float), np.asarray(labeled_unit, float)
+    if len(labeled_unit) == 0:
+        return np.full(len(X_unit), np.inf)
+    out = np.empty(len(X_unit))
+    for start in range(0, len(X_unit), 4096):                     # chunked: pools can be large
+        diff = X_unit[start:start + 4096, None, :] - labeled_unit[None, :, :]
+        out[start:start + 4096] = np.sqrt((diff ** 2).sum(axis=2)).min(axis=1)
+    return out
+
+
+def add_exploration(scores: np.ndarray, distance: np.ndarray, weight: float,
+                    available: np.ndarray | None = None) -> np.ndarray:
+    """Selection score  score / max(score) + weight * distance / max(distance)  (max over available).
+
+    Both parts are scaled to [0, 1] over the available candidates, so ``weight`` is the trade-off:
+    0 = acquisition only, 1 = uncertainty and distance count equally, large = mostly space filling.
+    """
+    scores = np.asarray(scores, float)
+    if weight <= 0:
+        return scores
+    mask = np.isfinite(scores) & np.isfinite(distance)
+    if available is not None:
+        mask &= np.asarray(available, bool)
+    if not mask.any():
+        return scores
+    s_max, d_max = float(scores[mask].max()), float(distance[mask].max())
+    s = scores / s_max if s_max > 0 else np.zeros_like(scores)
+    d = distance / d_max if d_max > 0 else np.zeros_like(scores)
+    return np.where(np.isfinite(d), s + weight * d, s)
 
 
 BATCH_STRATEGIES = ("diverse", "top_k")

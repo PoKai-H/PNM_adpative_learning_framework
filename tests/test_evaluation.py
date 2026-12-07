@@ -137,6 +137,88 @@ class TestBenchmark(unittest.TestCase):
             self.assertEqual(benchmark.main(args), 0)                     # rerun: finished runs are skipped
             self.assertEqual(len(pd.read_csv(out / "bench_curves.csv")), 24)
 
+    def test_variant(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "bench"
+            base = ["--out", str(out), "--surrogates", "random_forest", "--acquisitions", "bald",
+                    "--split-seeds", "0", "--max-rounds", "1", "--n-samples", "8"]
+            self.assertEqual(benchmark.main(base + ["--surrogate-params", '{"random_forest": {"n_members": 3}}']), 0)
+            self.assertEqual(benchmark.main(base + ["--variant", "ss", "--surrogate-params",
+                                                    '{"random_forest": {"n_members": 3, "same_seed": true, '
+                                                    '"stratified": true}}']), 0)
+            self.assertTrue((out / "random_forest-ss__bald__top_k" / "split_000" / "curve.csv").exists())
+            curves = pd.read_csv(out / "bench_curves.csv")
+            self.assertEqual(set(curves["surrogate"]), {"random_forest", "random_forest-ss"})
+            import plot_curves
+            png = Path(tmp) / "curves.png"
+            self.assertEqual(plot_curves.main(["--bench", str(out), "--surrogates", "random_forest-ss",
+                                               "--metrics", "balanced_accuracy", "model_f1_compact", "-o", str(png)]), 0)
+            self.assertTrue(png.exists())
+            _, summary = benchmark.aggregate(out, ["random_forest-ss__bald__top_k"])
+            self.assertEqual(set(summary["config"]), {"random_forest-ss + bald (top_k)"})
+            with self.assertRaises(SystemExit):
+                plot_curves.main(["--bench", str(out), "--surrogates", "nope"])
+
+    def test_random_differs_between_splits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "bench"
+            args = ["--out", str(out), "--surrogates", "random_forest", "--acquisitions", "random",
+                    "--surrogate-params", '{"random_forest": {"n_members": 2}}',
+                    "--split-seeds", "0", "1", "2", "--max-rounds", "3", "--n-samples", "4"]
+            self.assertEqual(benchmark.main(args), 0)
+            picks = []
+            for sp in range(3):
+                runs = pd.read_csv(out / "random_forest__random__top_k" / f"split_{sp:03d}" / "runs.csv")
+                picks.append(tuple(sorted(runs.loc[runs["round"] >= 1, "point_id"].unique())))
+            self.assertEqual(len(set(picks)), 3)                     # independent random picks per split
+            # a random run saved before split-dependent seeding (no 'random_seeding' key) is refused
+            settings_path = out / "random_forest__random__top_k" / "split_000" / "settings.json"
+            saved = json.loads(settings_path.read_text())
+            del saved["random_seeding"]
+            settings_path.write_text(json.dumps(saved))
+            from pnm_al.loop import ActiveLearner, load_settings
+            learner = ActiveLearner(get_task("pd"), load_settings(settings_path.parent), settings_path.parent, workers=1)
+            with self.assertRaises(ValueError):
+                learner.run()
+            self.assertEqual(benchmark.main(args), 1)                # benchmark reports it as a failed run
+
+    def test_explore_weight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "bench"
+            args = ["--out", str(out), "--surrogates", "random_forest", "--acquisitions", "bald", "random",
+                    "--surrogate-params", '{"random_forest": {"n_members": 3}}', "--variant", "ex",
+                    "--split-seeds", "0", "--max-rounds", "2", "--n-samples", "8", "--explore-weight", "100"]
+            self.assertEqual(benchmark.main(args), 0)
+            run = out / "random_forest-ex__bald__top_k" / "split_000"
+            self.assertEqual(json.loads((run / "settings.json").read_text())["explore_weight"], 100.0)
+            rnd = out / "random_forest-ex__random__top_k" / "split_000"
+            self.assertEqual(json.loads((rnd / "settings.json").read_text())["explore_weight"], 0.0)
+            table = pd.read_csv(run / "rounds" / "round_001" / "candidates.csv")
+            self.assertTrue({"distance", "selection_score"} <= set(table.columns))
+            picked = table.loc[table["selected"], "distance"]
+            free = table.loc[table["distance"] > 0, "distance"]
+            self.assertEqual(picked.min(), free.nlargest(len(picked)).min())  # w = 100: the farthest points
+            import plot_score_maps
+            png = Path(tmp) / "d.png"
+            self.assertEqual(plot_score_maps.main(["--bench", str(out), "--split-seed", "0", "--rounds", "0",
+                                                   "--show", "distance", "--acquisitions", "bald", "-o", str(png)]), 0)
+
+    def test_plot_score_maps(self):
+        import plot_score_maps
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "bench"
+            args = ["--out", str(out), "--surrogates", "random_forest", "--acquisitions", "bald", "entropy",
+                    "--surrogate-params", '{"random_forest": {"n_members": 3}}',
+                    "--split-seeds", "0", "--max-rounds", "2", "--n-samples", "8"]
+            self.assertEqual(benchmark.main(args), 0)
+            png = Path(tmp) / "maps.png"
+            common = ["--bench", str(out), "--split-seed", "0", "--rounds", "0", "1", "-o", str(png)]
+            self.assertEqual(plot_score_maps.main(common + ["--show", "bald"]), 0)    # entropy run left out
+            self.assertTrue(png.exists())
+            self.assertEqual(plot_score_maps.main(common + ["--show", "entropy", "--acquisitions", "entropy"]), 0)
+            with self.assertRaises(SystemExit):                                       # bald needs a BALD run
+                plot_score_maps.main(common + ["--show", "within", "--acquisitions", "entropy"])
+
 
 if __name__ == "__main__":
     unittest.main()

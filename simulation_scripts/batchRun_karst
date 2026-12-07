@@ -1,0 +1,19 @@
+#!/bin/bash -l
+#SBATCH -t 96:00:00
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --mem=15gb
+#SBATCH --mail-type=FAIL
+#SBATCH --mail-user=deng0237@umn.edu
+#SBATCH -p msismall,pkkang
+#SBATCH -o run_radial.out
+#SBATCH -e run_radial.err
+
+echo ${SLURM_JOBID}
+
+wrkdir=$PWD
+cd $wrkdir
+
+/projects/standard/pkkang/deng0237/Research/Simulation/diss_pre_ML/karst-redissolution-vtk/bin/karst config.txt  >run_output.txt 2>run_errors.txt
+
+

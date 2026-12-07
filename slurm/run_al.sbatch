@@ -26,6 +26,9 @@ mkdir -p slurm_logs
 # Runtime libraries karst needs (MUMPS / BLAS ...), as in the collaborators' karst build:
 # module load ...
 
+# karst install folder (install_pnm_msi.sh); default: ../pnm_install/karst-3.0-fracture-redissolution_rediss-lagged-precipitation
+# export KARST_DIR=$HOME/projects/pnm_install/karst-3.0-fracture-redissolution_rediss-lagged-precipitation
+
 # Python env created once by setup_msi.sh (nothing is installed inside the job).
 if [ -z "${PYTHON:-}" ]; then
     ENV_DIR=${PNM_AL_ENV:-$PWD/env}

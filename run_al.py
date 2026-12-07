@@ -37,7 +37,7 @@ def _settings_from_args(a: argparse.Namespace) -> Settings:
     params = json.loads(a.surrogate_params) if a.surrogate_params else {}
     return Settings(task=a.task, surrogate=a.surrogate, surrogate_params=params, acquisition=a.acquisition,
                     batch_strategy=a.batch_strategy, batch_size=a.batch_size, seeds=a.seeds,
-                    penalty_radius=a.penalty_radius, n_samples=a.n_samples, max_rounds=a.max_rounds,
+                    penalty_radius=a.penalty_radius, explore_weight=a.explore_weight, n_samples=a.n_samples, max_rounds=a.max_rounds,
                     max_points=a.max_points, map_change_tol=a.map_change_tol, patience=a.patience,
                     pool=a.pool, n_grid=a.n_grid, max_candidates=a.max_candidates, init_points=a.init_points,
                     init_seeds=a.init_seeds, split_seed=a.split_seed, random_state=a.random_state,
@@ -64,6 +64,8 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--batch-size", type=int, default=20)
     g.add_argument("--seeds", type=int, nargs="+", default=[41, 42, 43], help="seeds simulated at every new point")
     g.add_argument("--penalty-radius", type=float, default=0.05)
+    g.add_argument("--explore-weight", type=float, default=0.0,
+                   help="weight of the distance to the nearest labeled point in the selection score (0 = off)")
     g.add_argument("--n-samples", type=int, default=64)
     g.add_argument("--random-state", type=int, default=0)
     g = r.add_argument_group("stopping")

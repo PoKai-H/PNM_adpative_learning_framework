@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 
 from . import runner
-from .acquisition import BATCH_STRATEGIES, choose_batch, get_acquisition
+from .acquisition import BATCH_STRATEGIES, add_exploration, choose_batch, distance_to_labeled, get_acquisition
 from .evaluation import Truth, classification_metrics, load_truth
 from .karst_io import known_config_keys
 from .labelers import CallableLabeler, CSVLabeler, Labeler, PlaceholderLabeler, normalize_label
@@ -48,6 +48,11 @@ class Settings:
     batch_size: int = 20
     seeds: list = field(default_factory=lambda: [41, 42, 43])
     penalty_radius: float = 0.05
+    explore_weight: float = 0.0         # > 0: add w * (distance to nearest labeled point) to the selection score
+    # "split": the 'random' acquisition draws from a generator seeded with split_seed too, so different
+    # splits get independent random picks. Runs saved before this field existed seeded by round only
+    # (every split picked the same sequence); run() refuses to resume those (see _check_random_seeding).
+    random_seeding: str = "split"
     n_samples: int = 64
     max_rounds: int = 15
     max_points: int = 10**9
@@ -75,6 +80,10 @@ class Settings:
             if value not in allowed:
                 raise ValueError(f"{name} must be one of {allowed}, got {value!r}")
         get_acquisition(self.acquisition)
+        if self.explore_weight < 0:
+            raise ValueError("explore_weight must be >= 0")
+        if self.explore_weight > 0 and self.acquisition == "random":
+            raise ValueError("explore_weight has no meaning with acquisition 'random'")
         if not self.seeds:
             raise ValueError("seeds must list at least one seed")
         if self.simulator == "lookup" and self.labeler != "csv":
@@ -103,6 +112,7 @@ class ActiveLearner:
                                                            "round_seconds": [], "finished": False, "finish_reason": ""})
         self.workers = workers or runner.default_workers()
         self.run_timeout = run_timeout
+        self._karst_cmd = karst_cmd
         self.simulator = self._build_simulator(karst_cmd)
         self.labeler = self.build_labeler(settings.labeler)
         self.acquisition = get_acquisition(settings.acquisition)
@@ -124,11 +134,22 @@ class ActiveLearner:
         else:
             path.write_text(json.dumps(current, indent=2))
 
+    def _check_random_seeding(self) -> None:
+        """Old 'random' runs used the same random picks in every split: do not resume or count them as done."""
+        path = self.workdir / "settings.json"
+        if self.s.acquisition == "random" and path.exists() and "random_seeding" not in json.loads(path.read_text()):
+            raise ValueError(f"{self.workdir} is a 'random' run from before the split-dependent random seeding "
+                             "(every split picked the same points). Delete this folder (or use another --out / "
+                             "--variant) and run it again.")
+
     def _build_simulator(self, karst_cmd: str | None) -> Simulator:
         if self.s.simulator == "lookup":
             return LookupSimulator()
         cmd = karst_cmd or str(self.task.karst_binary)
         keys = known_config_keys(self.task.setup_cc) if self.task.setup_cc.exists() else None
+        if keys is None:
+            log.warning("no %s: config keys are not checked (set KARST_DIR to the karst install folder)",
+                        self.task.setup_cc)
         return KarstSimulator(cmd, self.task.base_config, self.task.overrides, self.space.names, keys)
 
     def build_labeler(self, spec: str) -> Labeler:
@@ -191,6 +212,7 @@ class ActiveLearner:
     def run(self, time_left: Callable[[], float | None] | None = None,
             round_time_guess: float = 3600.0) -> StepResult:
         """Do rounds until finished, or until the remaining walltime is too short for one more."""
+        self._check_random_seeding()
         self.initialize()
         while True:
             if self.state["finished"]:
@@ -220,6 +242,9 @@ class ActiveLearner:
         if pending.empty:
             return
         dirs = [Path(d) for d in pending["run_dir"]]
+        if self._karst_cmd is None and self.s.simulator == "karst" and not self.task.karst_binary.exists():
+            raise FileNotFoundError(f"no karst binary at {self.task.karst_binary}; set KARST_DIR to the karst "
+                                    "install folder (the one with bin/karst) or pass --karst-cmd")
         results = runner.execute(dirs, self.simulator.command(), self.workers, self.run_timeout)
         updates = {}
         for run_id, run_dir in zip(pending["run_id"], dirs):
@@ -361,11 +386,15 @@ class ActiveLearner:
         X = self.space.features(params)
         mean = np.zeros((len(X), len(self.task.classes)))
         scores = np.zeros(len(X))
+        # 'random' gets its own generator that also depends on the split, so splits are independent random
+        # baselines; the other acquisitions ignore the generator, and the surrogate samples keep `rng`.
+        acq_rng = (np.random.default_rng([self.s.random_state, self.s.split_seed, self.state["round"] + 1, 7919])
+                   if self.s.acquisition == "random" else rng)
         for start in range(0, len(X), self.s.chunk_size):
             chunk = slice(start, start + self.s.chunk_size)
             P = surrogate.sample_proba(X[chunk], self.s.n_samples, rng)
             mean[chunk] = P.mean(axis=0)
-            scores[chunk] = self.acquisition(P, rng)
+            scores[chunk] = self.acquisition(P, acq_rng)
         return mean, scores
 
     def predict_map(self, pool: pd.DataFrame | None = None) -> pd.DataFrame:
@@ -417,8 +446,12 @@ class ActiveLearner:
             self.state["map_changes"] = self.state["map_changes"] + [change]
 
         q = min(self.s.batch_size, self.s.max_points - len(point_ids))
-        chosen = choose_batch(self.s.batch_strategy, scores, self.space.unit(pool), q, self.s.penalty_radius, available)
-        self._save_diagnostics(round_dir, pool, mean, scores, chosen, len(point_ids), change, observed)
+        pool_unit = self.space.unit(pool)
+        distance = distance_to_labeled(pool_unit, self.space.unit(params))
+        selection = add_exploration(scores, distance, self.s.explore_weight, available)
+        chosen = choose_batch(self.s.batch_strategy, selection, pool_unit, q, self.s.penalty_radius, available)
+        self._save_diagnostics(round_dir, pool, mean, scores, chosen, len(point_ids), change, observed,
+                               distance=distance, selection=selection)
 
         recent = self.state["map_changes"][-self.s.patience:]
         if len(recent) >= self.s.patience and all(c < self.s.map_change_tol for c in recent):
@@ -446,7 +479,8 @@ class ActiveLearner:
         self.state.save()
 
     def _save_diagnostics(self, round_dir: Path, pool: pd.DataFrame, mean: np.ndarray, scores: np.ndarray,
-                          chosen: list[int], n_points: int, change: float | None, observed: np.ndarray) -> None:
+                          chosen: list[int], n_points: int, change: float | None, observed: np.ndarray,
+                          distance: np.ndarray | None = None, selection: np.ndarray | None = None) -> None:
         classes = np.asarray(self.task.classes)
         regime_map = self.final_map(mean.argmax(axis=1), observed)
         table = pool.copy()
@@ -455,13 +489,18 @@ class ActiveLearner:
         table["regime_model"] = classes[mean.argmax(axis=1)]
         table["observed"] = np.where(observed >= 0, classes[np.maximum(observed, 0)], "")
         table["regime"] = classes[regime_map]
-        table["score"] = scores
+        table["score"] = scores                              # the acquisition score itself
+        if distance is not None:
+            table["distance"] = distance                     # to the nearest labeled point (unit space)
+        if selection is not None:
+            table["selection_score"] = selection             # what was ranked (= score without exploration)
         table["selected"] = False
         table.loc[chosen, "selected"] = True
         table.to_csv(round_dir / "candidates.csv", index=False)
         summary = {"round": int(round_dir.name.split("_")[-1]), "n_labeled_points": n_points,
                    "surrogate": self.s.surrogate, "acquisition": self.s.acquisition,
-                   "batch_strategy": self.s.batch_strategy, "map_change": change, "n_selected": len(chosen),
+                   "batch_strategy": self.s.batch_strategy, "explore_weight": self.s.explore_weight,
+                   "map_change": change, "n_selected": len(chosen),
                    "regime_fractions": {c: float(np.mean(regime_map == k)) for k, c in enumerate(self.task.classes)}}
         (round_dir / "summary.json").write_text(json.dumps(summary, indent=2))
 

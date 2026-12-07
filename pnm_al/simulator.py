@@ -98,8 +98,9 @@ class KarstSimulator:
                 continue
             name = re.search(r'name "([^"]+)"', line)
             number = re.search(r"line(?: nr)? (\d+)", line)
+            # base-config lines were accepted up front (or could not be checked): judge them by line number
             from_base = (name and name.group(1) in self.base_unknown) or \
-                        (name is None and number and int(number.group(1)) <= self.base_lines)
+                        (number and int(number.group(1)) <= self.base_lines)
             if not from_base:
                 problems.append(line.strip())
         return problems

@@ -22,8 +22,8 @@ from pnm_al.space import Dimension, ParameterSpace
 from pnm_al.store import ResultStore
 from pnm_al.surrogates import build_surrogate
 
-SETUP_CC = REPO / "karst" / "src" / "setup.cc"
-BASE_CONFIG = REPO / "karst" / "simulation_setups" / "2D" / "config_small_diss.txt"
+SETUP_CC = REPO / "tests" / "fixtures" / "karst_setup.cc"            # a copy of karst's src/setup.cc
+BASE_CONFIG = REPO / "tests" / "fixtures" / "config_small_diss.txt"
 
 
 class TestSpace(unittest.TestCase):
@@ -62,6 +62,29 @@ class TestAcquisition(unittest.TestCase):
             choose_batch("nope", s, X, 1, 0.1)
 
 
+class TestExploration(unittest.TestCase):
+    def test_distance_and_combination(self):
+        from pnm_al.acquisition import add_exploration, distance_to_labeled
+        X = np.array([[0.0, 0.0], [0.5, 0.0], [1.0, 1.0]])
+        d = distance_to_labeled(X, np.array([[0.0, 0.0]]))
+        np.testing.assert_allclose(d, [0.0, 0.5, np.sqrt(2)])
+        self.assertTrue(np.isinf(distance_to_labeled(X, np.zeros((0, 2)))).all())
+        scores = np.array([0.0, 0.2, 0.01])                     # far point has almost no uncertainty
+        np.testing.assert_allclose(add_exploration(scores, d, 0.0), scores)          # off = unchanged
+        sel = add_exploration(scores, d, 1.0)
+        np.testing.assert_allclose(sel, [0.0, 1.0 + 0.5 / np.sqrt(2), 0.05 + 1.0])
+        self.assertEqual(int(np.argmax(add_exploration(scores, d, 5.0))), 2)        # large w: farthest wins
+        avail = np.array([True, True, False])                   # max taken over available candidates only
+        np.testing.assert_allclose(add_exploration(scores, d, 1.0, avail)[:2], [0.0, 2.0])
+
+    def test_settings_validation(self):
+        from pnm_al.loop import Settings
+        with self.assertRaises(ValueError):
+            Settings(task="pd", explore_weight=-1)
+        with self.assertRaises(ValueError):
+            Settings(task="pd", acquisition="random", explore_weight=0.5)
+
+
 class TestStore(unittest.TestCase):
     def test_aggregation_is_order_independent(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -86,6 +109,38 @@ class TestSurrogates(unittest.TestCase):
             P = model.sample_proba(X, 16, rng)
             np.testing.assert_allclose(P.sum(-1), 1.0, atol=1e-9)
             self.assertGreater(np.mean(P.mean(0).argmax(1) == counts.argmax(1)), 0.9, kind)
+
+    def test_ensemble_options(self):
+        from pnm_al.surrogates import BootstrapEnsemble
+        rng = np.random.default_rng(0)
+        X = rng.random((20, 2))
+        counts = np.zeros((20, 3))
+        counts[:, 0] = 3
+        counts[10:18] = [0, 3, 0]
+        counts[18:] = [0, 0, 3]                       # rare class: 2 of 20 points
+        seeds, seen = [], []
+
+        def factory(seed):
+            seeds.append(seed)
+            from sklearn.dummy import DummyClassifier
+
+            class Spy(DummyClassifier):
+                def fit(self, X, y):
+                    seen.append(set(np.unique(y)))
+                    return super().fit(X, y)
+            return Spy(strategy="prior")
+
+        ens = BootstrapEnsemble(3, factory, n_members=30, random_state=5, stratified=True, same_seed=True)
+        ens.fit(X, counts)
+        self.assertEqual(set(seeds), {5})                                  # same_seed
+        self.assertTrue(all(s == {0, 1, 2} for s in seen))                # stratified: every class kept
+        seeds.clear(), seen.clear()
+        BootstrapEnsemble(3, factory, n_members=30, random_state=5).fit(X, counts)
+        self.assertEqual(seeds, list(range(5, 35)))                       # default: seed per member
+        self.assertTrue(any(2 not in s for s in seen))                    # plain bootstrap loses the rare class
+        model = build_surrogate("random_forest", 3, {"n_members": 4, "same_seed": True, "stratified": True})
+        model.fit(X, counts)
+        self.assertEqual(model.sample_proba(X, 4, rng).shape, (4, 20, 3))
 
 
 class TestKarstContract(unittest.TestCase):
@@ -134,6 +189,36 @@ class TestKarstContract(unittest.TestCase):
             self.assertEqual(len(sim.check(run_dir)), 1)
             self.assertIn("Daa", sim.check(run_dir)[0])
             self.assertEqual(PlaceholderLabeler(CLASSES).label(run_dir, {}), {"uniform": 1.0})
+
+
+class TestPDTask(unittest.TestCase):
+    """The PD task must reproduce simulation_scripts/run_rect_200x200_batch.sh."""
+
+    def test_config_matches_the_original_script(self):
+        from tasks import get_task
+        task = get_task("pd")
+        self.assertEqual(task.base_config.read_text(),
+                         (REPO / "simulation_scripts" / "config_rect_200x200_batch.txt").read_text())
+        sim = KarstSimulator(STUB, task.base_config, task.overrides, ["Pe", "DaII"], known_config_keys(SETUP_CC))
+        lines = sim.config_lines({"Pe": 0.01, "DaII": 10.0, "seed": 23})
+        # the script: Da = DaII / (Pe (1 + DaII)) printed with %.6g, G1 = DaII
+        self.assertEqual(lines[:3], ["Da = 90.9091", "G1 = 10", "d0 = 0.1"])
+        self.assertIn("random_seed = 23", lines)
+        self.assertIn("gauss_sigma_d = -0.5", lines)
+        self.assertEqual(sim.config_lines({"Pe": 500.0, "DaII": 1e-5, "seed": 21})[0], "Da = 1.99998e-08")
+
+    def test_missing_karst_install_is_an_error(self):
+        from pnm_al.loop import ActiveLearner, Settings
+        from tasks import get_task
+        task = get_task("pd")
+        if task.karst_binary.exists():
+            self.skipTest("karst is installed here")
+        import pandas as pd
+        with tempfile.TemporaryDirectory() as tmp:
+            learner = ActiveLearner(task, Settings(task="pd"), Path(tmp))     # status / plots work without karst
+            learner.store.by_status = lambda status: pd.DataFrame({"run_id": ["r"], "run_dir": [tmp]})
+            with self.assertRaisesRegex(FileNotFoundError, "KARST_DIR"):
+                learner.execute_pending()                                   # running a simulation does not
 
 
 class TestRunner(unittest.TestCase):

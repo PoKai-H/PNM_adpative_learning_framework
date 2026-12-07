@@ -8,7 +8,7 @@ from .ensemble import BootstrapEnsemble, random_forest_factory, tabicl_factory
 from .gp import DirichletGPClassifier
 
 SURROGATES = ("dirichlet_gp", "tabicl", "random_forest")
-_ENSEMBLE_KEYS = ("n_members", "bootstrap", "predict_chunk")
+_ENSEMBLE_KEYS = ("n_members", "bootstrap", "predict_chunk", "same_seed", "stratified")
 
 
 def build_surrogate(kind: str, n_classes: int, params: Mapping[str, Any] | None = None,
