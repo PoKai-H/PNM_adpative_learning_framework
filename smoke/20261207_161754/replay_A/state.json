@@ -1,0 +1,15 @@
+{
+  "initialized": true,
+  "round": 3,
+  "map_changes": [
+    0.14583333333333334,
+    0.10416666666666667
+  ],
+  "round_seconds": [
+    0.6242050769506022,
+    0.6156950910226442,
+    0.7561012809746899
+  ],
+  "finished": true,
+  "finish_reason": "reached max_rounds = 3"
+}

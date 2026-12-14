@@ -1,0 +1,69 @@
+Setting N_x = 200
+Setting N_y = 200
+Setting l0 = 1
+Setting d0 = 0.1
+Setting Da = 0.000181818
+Setting G1 = 0.1
+Setting gamma = 0
+Setting theta = 0
+Setting kappa = 0
+Setting l_min = 0.01
+Setting T_max = 1000000
+Setting dt = 0.0001
+Setting d_d_max = 0.05
+Setting d_d_min = 0.01
+Setting d_V_max = 0.05
+Setting d_V_min = 0.02
+Setting d_d_dis = 10
+Setting d_max_for_u = 10
+Setting if_adaptive_dt = true
+Setting if_full_dissolution = true
+Setting printing_mode = grains
+Setting L_out = 1
+Setting pages_tot = 100
+Setting s_save_data = -2
+Setting print_diss_factor = 4
+Setting if_save_ps = true
+Setting if_save_txt = true
+Setting if_save_topology = true
+Setting if_save_table = true
+Setting if_verbose = false
+Setting if_debugging_printing = false
+Setting type_of_topology = triangulation
+Setting in_topology_file_name = ../../../siatki_z_triangulacji/200x200/seed-3/net.out
+Setting in_topology_file_name_g = ../../../siatki_z_triangulacji/200x200/seed-3/net_g.out
+Setting in_pore_size_file_name = ../../../siatki_z_triangulacji/200x200/seed-3/brak_pliku.out
+Setting if_radial_geometry = false
+Setting if_periodic_bc = true
+Setting if_clear_unused_pores = true
+Setting random_seed = 23
+Setting if_randomness_in_regular_net = false
+Setting gauss_sigma_d = -0.5
+Setting max_rand_shift_xy = 0
+Setting if_precipitation = false
+Setting if_track_grains = true
+Setting if_dynamical_length = true
+Setting if_streamtube_mixing = false
+Setting if_smarter_calculation_of_pressure = false
+Setting type_of_merging = merge_empty_grains
+Setting if_cut_d_min = true
+Setting inlet_cut_factor = 1;
+Setting inlet_cut_w = 1;
+Setting inlet_cut_l = 1;
+Setting if_redissolution = false
+Setting if_save_vtk = false
+Problem with parsing name "d_min" in line 23
+Problem with parsing line nr 46
+Problem with parsing line nr 47
+Problem with parsing line nr 48
+Problem with parsing line nr 49
+Problem with parsing line nr 53
+Problem with parsing line nr 54
+Problem with parsing line nr 55
+Problem with parsing line nr 69
+Problem with parsing line nr 70
+Problem with parsing line nr 71
+Problem with parsing line nr 72
+Problem with parsing line nr 73
+Problem with parsing line nr 74
+Network is being deleted.

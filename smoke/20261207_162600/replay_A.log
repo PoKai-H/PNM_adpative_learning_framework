@@ -1,0 +1,12 @@
+2026-12-07 16:26:04,563 INFO pnm_al.loop: imported 12 labeled runs at 4 points from /users/9/huan3263/projects/PNM_adpative_learning_framework/data/PD_withMerge_seed_21-40_regimeLabel.csv
+2026-12-07 16:26:05,867 INFO pnm_al.loop: [started] round 1: 2 points x 3 seeds (bald/diverse on 4 points, map change n/a)
+2026-12-07 16:26:07,104 INFO pnm_al.loop: [started] round 2: 2 points x 3 seeds (bald/diverse on 6 points, map change 0.1458)
+2026-12-07 16:26:08,495 INFO pnm_al.loop: [started] round 3: 2 points x 3 seeds (bald/diverse on 8 points, map change 0.1042)
+2026-12-07 16:26:09,165 INFO pnm_al.loop: [finished] reached max_rounds = 3
+[finished] reached max_rounds = 3
+task: pd   workdir: /users/9/huan3263/projects/PNM_adpative_learning_framework/smoke/20261207_162600/replay_A
+round: 3   finished: True reached max_rounds = 3
+runs: pending=0, done=0, failed=0, labeled=30
+labeled points: 10
+points by majority regime: uniform=5, wormholing=4, compact=1
+map change per round: 0.1458, 0.1042

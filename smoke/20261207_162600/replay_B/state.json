@@ -1,0 +1,23 @@
+{
+  "initialized": true,
+  "round": 3,
+  "map_changes": [
+    0.14583333333333334,
+    0.10416666666666667
+  ],
+  "round_seconds": [],
+  "finished": true,
+  "finish_reason": "reached max_rounds = 3",
+  "sim_job": {
+    "job_id": "9037224",
+    "run_ids": [
+      "r003_p0000_s21",
+      "r003_p0000_s22",
+      "r003_p0000_s23",
+      "r003_p0001_s21",
+      "r003_p0001_s22",
+      "r003_p0001_s23"
+    ],
+    "round": 3
+  }
+}

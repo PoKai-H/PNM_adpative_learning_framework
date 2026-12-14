@@ -1,0 +1,15 @@
+{
+  "round": 2,
+  "n_labeled_points": 6,
+  "surrogate": "dirichlet_gp",
+  "acquisition": "bald",
+  "batch_strategy": "diverse",
+  "explore_weight": 0.0,
+  "map_change": 0.14583333333333334,
+  "n_selected": 2,
+  "regime_fractions": {
+    "uniform": 0.4375,
+    "wormholing": 0.5625,
+    "compact": 0.0
+  }
+}
