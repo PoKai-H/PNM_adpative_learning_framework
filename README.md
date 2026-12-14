@@ -177,6 +177,23 @@ bash tools/smoke_test.sh           # both
 - Test folders go to `smoke/<date_time>/`. Options: `SIM_SBATCH_ARGS`, `CTL_SBATCH_ARGS` (e.g. a partition),
   `KARST_DIR`, `PYTHON` (see the script header).
 
+**Everything else in one interactive session** (`tools/interactive_test.sh`): unit tests, karst on a compute
+node, then the replay with the real karst, 1 round (6 simulations) and 3 rounds (18), each compared with the
+CSV-only run. Simulations run in the session itself (`--executor local`), no queueing.
+
+```bash
+tmux new -s al
+srun -A adeshwal -p interactive -N 1 -n 1 -c 6 --mem=64G -t 24:00:00 --pty bash
+cd ~/projects/PNM_al_framework && bash tools/interactive_test.sh
+```
+
+- Steps that passed are skipped next time (`runs/interactive_test/.passed_<step>`), and the replays resume, so
+  after a lost session just run the same command again. `bash tools/interactive_test.sh round1 only` runs one step.
+- After each replay it prints the runtime per simulation (from `runs.csv`): use it for `--time` of the Slurm runs.
+- Options: `WORKERS` (default `SLURM_CPUS_PER_TASK`), `KARST_MODULES` (modules to load, e.g. a gcc),
+  `KARST_CMD`, `TEST_DIR`.
+
+
 **L1 on MSI with the real karst** (3 seeds per point, the benchmark's first split; 3 rounds × 2 points × 3 seeds =
 18 simulations):
 

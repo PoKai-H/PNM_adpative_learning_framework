@@ -125,7 +125,7 @@ class TestSlurmExecutor(unittest.TestCase):
 
 class TestScriptSyntax(unittest.TestCase):
     def test_shell_scripts_parse(self):
-        for script in ("tools/smoke_test.sh", "slurm/al_controller.sbatch", "slurm/karst_sim.sbatch"):
+        for script in ("tools/smoke_test.sh", "tools/interactive_test.sh", "slurm/al_controller.sbatch", "slurm/karst_sim.sbatch"):
             self.assertEqual(subprocess.run(["bash", "-n", str(REPO / script)]).returncode, 0, script)
 
 
