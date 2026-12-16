@@ -1,0 +1,54 @@
+== Pe-10_DaII-0.001_seed21 [DONE]
+   mine      step 451  time 4.93329  P 0.239728  porosity 0.79096  d_in 469.968  d_out 26.7886
+   original  not found or not readable: Pe-10-DaII-0.001-d0-0.1-seed-21
+== Pe-10_DaII-0.001_seed22 [DONE]
+   mine      step 441  time 4.81882  P 0.251612  porosity 0.763563  d_in 9.55884  d_out 16.2305
+   original  not found or not readable: Pe-10-DaII-0.001-d0-0.1-seed-22
+== Pe-10_DaII-0.001_seed23 [DONE]
+   mine      step 446  time 4.87605  P 0.253575  porosity 0.782548  d_in 7910.91  d_out 24.2554
+   original  not found or not readable: Pe-10-DaII-0.001-d0-0.1-seed-23
+== Pe-500_DaII-0.1_seed21 [DONE]
+   mine      step 516  time 6.79924  P 0.159236  porosity 0.741776  d_in 9.06448  d_out 4.13865
+   original  not found or not readable: Pe-500-DaII-0.1-d0-0.1-seed-21
+== Pe-500_DaII-0.1_seed22 [DONE]
+   mine      step 521  time 6.86793  P 0.170814  porosity 0.759467  d_in 6.69445  d_out 1.48876
+   original  not found or not readable: Pe-500-DaII-0.1-d0-0.1-seed-22
+== Pe-500_DaII-0.1_seed23 [DONE]
+   mine      step 529  time 6.97782  P 0.181344  porosity 0.770409  d_in 20755.7  d_out 118.935
+   original  not found or not readable: Pe-500-DaII-0.1-d0-0.1-seed-23
+== Pe-10_DaII-0.001_seed21 [DONE]
+   mine      step 451  time 4.93329  P 0.239728  porosity 0.79096  d_in 469.968  d_out 26.7886
+   original  not found or not readable: Pe-10-DaII-0.001-d0-0.1-seed-21
+== Pe-10_DaII-0.001_seed22 [DONE]
+   mine      step 441  time 4.81882  P 0.251612  porosity 0.763563  d_in 9.55884  d_out 16.2305
+   original  not found or not readable: Pe-10-DaII-0.001-d0-0.1-seed-22
+== Pe-10_DaII-0.001_seed23 [DONE]
+   mine      step 446  time 4.87605  P 0.253575  porosity 0.782548  d_in 7910.91  d_out 24.2554
+   original  not found or not readable: Pe-10-DaII-0.001-d0-0.1-seed-23
+== Pe-500_DaII-0.1_seed21 [DONE]
+   mine      step 516  time 6.79924  P 0.159236  porosity 0.741776  d_in 9.06448  d_out 4.13865
+   original  not found or not readable: Pe-500-DaII-0.1-d0-0.1-seed-21
+== Pe-500_DaII-0.1_seed22 [DONE]
+   mine      step 521  time 6.86793  P 0.170814  porosity 0.759467  d_in 6.69445  d_out 1.48876
+   original  not found or not readable: Pe-500-DaII-0.1-d0-0.1-seed-22
+== Pe-500_DaII-0.1_seed23 [DONE]
+   mine      step 529  time 6.97782  P 0.181344  porosity 0.770409  d_in 20755.7  d_out 118.935
+   original  not found or not readable: Pe-500-DaII-0.1-d0-0.1-seed-23
+== Pe-0.01_DaII-10_seed21 [UNFINISHED]
+   mine      step 26417  time 20001.2  P 221.806  porosity 0.0276219  d_in 5.00397e+07  d_out 0.1
+   original  not found or not readable: Pe-0.01-DaII-10-d0-0.1-seed-21
+== Pe-0.01_DaII-10_seed22 [UNFINISHED]
+   mine      step 26477  time 13922.4  P 222.432  porosity 0.0247872  d_in 1.39692e+07  d_out 0.1
+   original  not found or not readable: Pe-0.01-DaII-10-d0-0.1-seed-22
+== Pe-0.01_DaII-10_seed23 [UNFINISHED]
+   mine      step 26347  time 23936.9  P 222.848  porosity 0.0294817  d_in 1.37921e+08  d_out 0.1
+   original  not found or not readable: Pe-0.01-DaII-10-d0-0.1-seed-23
+== Pe-0.1_DaII-10_seed21 [UNFINISHED]
+   mine      step 26619  time 4688.69  P 207.445  porosity 0.0382041  d_in 8.89122e+10  d_out 0.1
+   original  not found or not readable: Pe-0.1-DaII-10-d0-0.1-seed-21
+== Pe-0.1_DaII-10_seed22 [UNFINISHED]
+   mine      step 26513  time 4669.99  P 207.002  porosity 0.0369498  d_in 3444.3  d_out 0.1
+   original  not found or not readable: Pe-0.1-DaII-10-d0-0.1-seed-22
+== Pe-0.1_DaII-10_seed23 [UNFINISHED]
+   mine      step 26620  time 4688.86  P 208.106  porosity 0.0384451  d_in 1.5739e+07  d_out 0.1
+   original  not found or not readable: Pe-0.1-DaII-10-d0-0.1-seed-23
