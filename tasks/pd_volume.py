@@ -16,6 +16,9 @@ from pnm_al.task import RegressionTask
 from tasks.pd_withmerge import KARST, REPO, overrides
 
 DA_BAND = (1e-4, 1e-1)
+CSV = "regime_dissolution_summary_seed_21-30.csv"
+# data/ is not in git, so the file may also lie in the repo root (tracked, comes with git pull)
+DATA_CSV = next((p for p in (REPO / "data" / CSV, REPO / CSV) if p.exists()), REPO / "data" / CSV)
 STOP_D_OUT = 1.0          # d_d_dis * d0 = 10 * 0.1 (base config)
 
 
@@ -42,7 +45,7 @@ TASK = RegressionTask(
     description=__doc__,
     classes=[],
     space=ParameterSpace([Dimension("Pe", 0.01, 500.0, log=True), Dimension("DaII", 1e-5, 10.0, log=True)]),
-    data_csv=REPO / "data" / "regime_dissolution_summary_seed_21-30.csv",
+    data_csv=DATA_CSV,
     param_columns={"Pe": "Pe", "DaII": "DaII"},
     seed_column="seed",
     label_column="deltaVA",

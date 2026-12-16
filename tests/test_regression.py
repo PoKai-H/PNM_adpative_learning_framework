@@ -27,7 +27,7 @@ from pnm_al.surrogates.gp_regression import GPSurface, shrunk_sd
 from tasks import get_task
 
 HEADER = "# step time time*dt_unit Q P VA_tot VE_tot VX_tot plots percolation sim_state porosity d_in_max d_out_max\n"
-DATA = REPO / "data" / "regime_dissolution_summary_seed_21-30.csv"
+DATA = get_task("pd_volume").data_csv
 needs_data = unittest.skipUnless(DATA.exists(), f"{DATA.name} is not in data/")
 
 

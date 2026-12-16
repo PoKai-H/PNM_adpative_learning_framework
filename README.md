@@ -116,7 +116,7 @@ sbatch -A adeshwal slurm/al_controller.sbatch --task pd --workdir runs/pd_gp ...
 
 **Regression AL (`--task pd_volume`).** Models a measured number, the total dissolved volume ΔV, instead of regime labels, and
 samples where it changes fast and is still uncertain. Design, formulas and open points: [regression_al_log.md](regression_al_log.md).
-It needs `data/regime_dissolution_summary_seed_21-30.csv` (`data/` is not in git: copy the file to the server).
+It needs `regime_dissolution_summary_seed_21-30.csv`, in `data/` or in the repo root (`data/` is not in git).
 
 ```bash
 # controller chain; stops submitting when a round might not end before the deadline
