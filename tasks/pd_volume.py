@@ -22,6 +22,13 @@ DATA_CSV = next((p for p in (REPO / "data" / CSV, REPO / CSV) if p.exists()), RE
 STOP_D_OUT = 1.0          # d_d_dis * d0 = 10 * 0.1 (base config)
 
 
+def volume_overrides(p: dict[str, float], seed: int) -> dict:
+    """The ``pd`` setup with less output. The base config saves ~101 snapshots and pictures, about 7 GB per 200x200
+    run; a snapshot every 10 rows of front progress instead of every 2 leaves ~21, about 1 GB (karst always saves the
+    first and the last step). Output settings only, not the physics."""
+    return overrides(p, seed) | {"s_save_data": -10, "if_save_ps": False}
+
+
 def da(p: pd.DataFrame) -> np.ndarray:
     return (p["DaII"] / (p["Pe"] * (1.0 + p["DaII"]))).to_numpy(float)
 
@@ -52,7 +59,7 @@ TASK = RegressionTask(
     csv_values={"porosity": "final_porosity", "end_time": "final_time"},
     karst_dir=KARST,
     base_config=REPO / "tasks" / "configs" / "pd_rect_200x200.txt",
-    overrides=overrides,
+    overrides=volume_overrides,
     measure=partial(dissolved_volume, stop_d_out=STOP_D_OUT),
     value_columns=VOLUME_COLUMNS,
     gp_inputs=gp_inputs,

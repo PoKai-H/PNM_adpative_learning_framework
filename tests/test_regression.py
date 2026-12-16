@@ -18,7 +18,7 @@ from test_slurm_executor import FAKE_SBATCH, FAKE_SQUEUE
 
 import run_al
 from pnm_al.acquisition import select_with_quota
-from pnm_al.karst_io import read_time_evolution
+from pnm_al.karst_io import known_config_keys, read_time_evolution
 from pnm_al.loop import retry_failed
 from pnm_al.outcomes import OutcomeError, dissolved_volume
 from pnm_al.regression import Limits, RegressionLearner, RegressionSettings
@@ -83,6 +83,16 @@ class TestSurface(unittest.TestCase):
     def test_seed_spread_is_shrunk(self):
         sd = shrunk_sd(np.array([np.nan, 0.0, 700.0]), np.array([1, 3, 10]), prior_sd=700, prior_dof=4, floor=150)
         np.testing.assert_allclose(sd, [700, 700 * np.sqrt(4 / 6), 700])
+
+
+class TestKarstSetup(unittest.TestCase):
+    def test_only_output_settings_differ_from_the_original_setup(self):
+        keys = known_config_keys(REPO / "tests" / "fixtures" / "karst_setup.cc")
+        params = {"Pe": 10.0, "DaII": 0.001}
+        mine, original = (get_task(t).overrides(params, 21) for t in ("pd_volume", "pd"))
+        self.assertLessEqual(set(mine), keys)
+        self.assertEqual(set(mine.items()) - set(original.items()), {("s_save_data", -10), ("if_save_ps", False)})
+        self.assertLessEqual(set(original.items()), set(mine.items()))
 
 
 class TestQuota(unittest.TestCase):

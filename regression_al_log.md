@@ -312,8 +312,10 @@ error of the position, % of Pe:
    the peak. Either the outlet grows late in these networks, or the adaptive time step runs away. They raise the mean and $s_y$ of
    those points and make the rise look less steep. Not removed. `end_time` is stored for every run so that new cases show up. To decide
    with the raw output: keep, exclude, or use the median over seeds.
-9. Disk space: a run writes about 2 GB of text (two example runs). Files above 1 MB are gzipped when a simulation ends, which
-   leaves about 0.4-0.6 GB per run, so **roughly 10-14 GB per round**. Check the first round with `du -sh` and the quota.
+9. Disk space: with the original output settings a 200x200 run writes about **7 GB** (101 snapshots and pictures; estimated from the
+   20x20 run and the example files). The first estimate here, 2 GB, was wrong: the example folders lack many files.
+   `pd_volume` now saves about 21 snapshots (`s_save_data = -10`) and no pictures, about 1 GB per run before gzip. Still to check with the real karst:
+   that this does not change `time_evolution.out`.
 
 ## 11. Data used
 
@@ -346,3 +348,56 @@ Found on the way: `read_time_evolution` expected 15 columns, but the real files 
 (only the fake karst wrote 15). Fixed: files are read by their header. This also affected the placeholder labeler of the
 classification AL, not the replays, which take labels from the CSV. The original karst also writes `sim_state` and `porosity` in
 the opposite order of its header; this is detected.
+
+## 13. First round on MSI (2026-12-16): lost to the disk quota
+
+- Array 10153382, 24 points x 3 seeds, all running at once, 2 h limit. The quota filled up while they ran. Output stopped at step
+  60-900, the controller 10153383 failed after 1 s without a log, and `slurm_logs/` could not be written to.
+- Only 2 of 72 runs have a valid dV. The runs cannot be repeated with `retry`: their `config.txt` has the old output settings.
+  Start again in a new or emptied workdir; the selection is deterministic (same settings, same points).
+- What it did show: selection, submission and the dependency chain work on MSI, and the real karst starts inside an array.
+
+### Changes for the restart (2026-12-16)
+
+| What | First attempt | Now | Why |
+|---|---|---|---|
+| `s_save_data` (snapshots of the network) | -2: every 2 rows of front progress, about 101 | **-10**: every 10 rows, about 21 | main cause of the disk use |
+| `if_save_ps` (pictures) | true | **false** | about a quarter of the output, not used |
+| Points per round | 24 (3 by uncertainty, 6 in the quota box) | **8** (1 and 2, the defaults) | 24 runs at once instead of 72: less disk, smaller loss if something fails |
+| Time limit per simulation | 2 h | **4 h** | not known whether 2 h is enough: the runs lost their output before the end |
+
+The first two are set in `tasks/pd_volume.py` (`volume_overrides`), the other two on the command line. Physics, seeds and the
+selection method are unchanged.
+
+**Disk use (estimates, not measured):** about 1 GB per run while it runs, 0.25-0.3 GB after gzip. One round of 24 runs: up to 25 GB
+while running, about 7 GB kept; 6 rounds about 40 GB. The workdir is in the home directory, whose quota was the one that filled up.
+
+**Trade-offs**
+
+- Snapshots: nothing changes for ΔV, since `time_evolution.out` still has every step, and the first and last network are always
+  saved. The evolution of the pattern is coarser, and for the inlet-outlet profile (section 4b) a snapshot at the same moment as in the
+  existing profiles may be missing. -20 was considered (half the space) and rejected for this reason. A point that deserves a closer
+  look can be run again with full output.
+- 8 instead of 24 points: the same accuracy per simulation in the test on made-up surfaces (H1, error of the rise: 5.0% after 6 rounds
+  of 8, 4.9% after 2 rounds of 24; 144 simulations each), but three times as many rounds to wait for.
+  The batch size is fixed for a workdir once it has started.
+
+**Deleted on the server:** `runs/volume` (first attempt, including the 2 usable runs). The outputs of `runs/interactive_test` are
+probably gone too. The final values of its 6 finished simulations, against the original runs (the comparison of section 10, item 3;
+ΔV was not compared):
+
+| Pe, DaII, seed | End time: ours / original | Porosity: ours / original | Steps (ours) |
+|---|---|---|---|
+| 10, 0.001, 21 | 4.933 / 4.899 | 0.791 / 0.779 | 451 |
+| 10, 0.001, 22 | 4.819 / 4.819 | 0.764 / 0.766 | 441 |
+| 10, 0.001, 23 | 4.876 / 4.853 | 0.783 / 0.779 | 446 |
+| 500, 0.1, 21 | 6.799 / 6.813 | 0.742 / 0.744 | 516 |
+| 500, 0.1, 22 | 6.868 / 6.895 | 0.759 / 0.761 | 521 |
+| 500, 0.1, 23 | 6.978 / 6.978 | 0.770 / 0.771 | 529 |
+
+**Before submitting:** check on the 20x20 network that the new output settings give the same `time_evolution.out` (all columns except
+`plots`). Not done yet.
+
+```bash
+sbatch -A adeshwal slurm/al_controller.sbatch --task pd_volume --workdir runs/volume --max-rounds 1 --sim-sbatch-args "-p msismall --time=04:00:00"
+```

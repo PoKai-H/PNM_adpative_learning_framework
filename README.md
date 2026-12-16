@@ -130,7 +130,8 @@ env/bin/python tools/plot_regression.py runs/volume      # runs/volume/figures/{
 - A simulation counts only if it reached karst's stop criterion; otherwise it is `failed`, with the reason, and gets no value.
 - To continue, run the same command with a later `--deadline` (or a higher `--max-rounds`). `--executor slurm` needs one of them.
 - If every simulation of a round fails, the loop stops. Fix the cause, `run_al.py retry <workdir>`, then run again.
-- Disk: roughly 10-14 GB per round (raw output is kept, large files are gzipped).
+- Disk (estimate): 1 GB per simulation while it runs, 0.25-0.3 GB after it is gzipped. Check the quota before a round: when
+  it is full, simulations lose their output and the controller dies without a log.
 - Results: `runs.csv` (one row per simulation), `history.csv` (prediction error per round), `positions.csv` (steepest rise and
   peak of ΔV), `rounds/round_*/candidates.csv` (what the model knew and why each point was selected).
 
