@@ -9,12 +9,14 @@
   relabel   label all simulated runs again with another labeler (e.g. the classifier later)
   evaluate  recompute the learning curve (curve.csv) of a workdir against the CSV ground truth
   compare   compare two workdirs round by round (replay sanity check)
+  retry     set the failed simulations back to pending; the next `run` executes them again
 
 Examples:
   python run_al.py run --task pd --workdir runs/pd_gp --surrogate dirichlet_gp --batch-size 20
   python run_al.py run --task pd --workdir runs/replay_B --pool csv --init-points 8 --seeds 21 22 \\
          --labeler csv --karst-cmd "python tools/karst_stub.py"
   python run_al.py compare runs/replay_A runs/replay_B
+  python run_al.py run --task pd_volume --workdir runs/volume --deadline 2026-12-18T08:00   # regression AL
 """
 from __future__ import annotations
 
@@ -23,15 +25,18 @@ import json
 import logging
 import shlex
 import sys
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from pnm_al.compare import compare_workdirs  # noqa: E402
-from pnm_al.loop import ActiveLearner, Settings, load_settings  # noqa: E402
+from pnm_al.loop import ActiveLearner, Settings, load_settings, retry_failed  # noqa: E402
+from pnm_al.regression import Limits, RegressionLearner, RegressionSettings  # noqa: E402
 from pnm_al.runner import SlurmConfig  # noqa: E402
 from pnm_al.slurm import TimeLeft  # noqa: E402
 from pnm_al.space import parse_box  # noqa: E402
+from pnm_al.task import RegressionTask  # noqa: E402
 from tasks import TASKS, get_task  # noqa: E402
 
 EXIT_FINISHED, EXIT_CHECKPOINT, EXIT_WAITING = 0, 3, 4
@@ -48,7 +53,37 @@ def _settings_from_args(a: argparse.Namespace) -> Settings:
                     labeler=a.labeler, simulator=a.simulator, exclude=[parse_box(t) for t in a.exclude])
 
 
+# options of `run` that apply to regression tasks; the settings among them keep their default when not given
+REGRESSION_OPTIONS = ("acquisition", "batch_size", "seeds", "n_uncertainty", "n_region", "penalty_decades",
+                      "grid_step", "random_state")
+RUN_OPTIONS = ("task", "workdir", "karst_cmd", "workers", "run_timeout", "executor", "sim_template",
+               "sim_max_parallel", "sim_sbatch_args", "time_left", "round_time_guess", "max_rounds", "deadline",
+               "command", "verbose")
+REGRESSION_ONLY = ("n_uncertainty", "n_region", "penalty_decades", "grid_step", "deadline")
+
+
+def _check_options(a: argparse.Namespace, given: set[str], regression: bool) -> None:
+    allowed = set(REGRESSION_OPTIONS) | set(RUN_OPTIONS)
+    wrong = given - allowed if regression else given & set(REGRESSION_ONLY)
+    if wrong:
+        raise SystemExit(f"options not used by the {'regression' if regression else 'classification'} task "
+                         f"{a.task!r}: {', '.join('--' + w.replace('_', '-') for w in sorted(wrong))}")
+
+
+def _given_options(parser: argparse.ArgumentParser, argv: list[str]) -> set[str]:
+    """Names of the options that are on the command line (also abbreviated ones)."""
+    options = {o: act.dest for act in parser._actions for o in act.option_strings if o.startswith("--")}
+    names = set()
+    for token in (t.split("=", 1)[0] for t in argv if t.startswith("--")):
+        names |= {options[token]} if token in options else {d for o, d in options.items() if o.startswith(token)}
+    return names
+
+
 def _learner_for(workdir: Path, **runtime) -> ActiveLearner:
+    path = Path(workdir) / "settings.json"
+    if path.exists() and json.loads(path.read_text()).get("mode") == "regression":
+        settings = RegressionSettings(**json.loads(path.read_text()))
+        return RegressionLearner(get_task(settings.task), settings, workdir, **runtime)
     settings = load_settings(workdir)
     return ActiveLearner(get_task(settings.task), settings, workdir, **runtime)
 
@@ -89,6 +124,13 @@ def main(argv: list[str] | None = None) -> int:
                    help="weight of the distance to the nearest labeled point in the selection score (0 = off)")
     g.add_argument("--n-samples", type=int, default=64)
     g.add_argument("--random-state", type=int, default=0)
+    g = r.add_argument_group("regression tasks only (defaults: RegressionSettings in pnm_al/regression.py)")
+    g.add_argument("--n-uncertainty", type=int, help="places per batch for the largest uncertainty")
+    g.add_argument("--n-region", type=int, help="places per batch at least in the task's quota box")
+    g.add_argument("--penalty-decades", type=float, help="distance over which points of a batch repel each other")
+    g.add_argument("--grid-step", type=float, help="spacing of the candidate points in decades")
+    g.add_argument("--deadline", type=datetime.fromisoformat, metavar="YYYY-MM-DDTHH:MM",
+                   help="start no round that may end after this time (continue later with another deadline)")
     g = r.add_argument_group("stopping")
     g.add_argument("--max-rounds", type=int, default=15)
     g.add_argument("--max-points", type=int, default=10**9)
@@ -130,11 +172,14 @@ def main(argv: list[str] | None = None) -> int:
     rl.add_argument("--labeler", required=True)
     ev = sub.add_parser("evaluate")
     ev.add_argument("workdir", type=Path)
+    rt = sub.add_parser("retry")
+    rt.add_argument("workdir", type=Path)
     c = sub.add_parser("compare")
     c.add_argument("workdir_a", type=Path)
     c.add_argument("workdir_b", type=Path)
     p.add_argument("-v", "--verbose", action="store_true")
-    a = p.parse_args(_join_option_values(sys.argv[1:] if argv is None else argv))
+    argv = _join_option_values(sys.argv[1:] if argv is None else argv)
+    a = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -144,8 +189,15 @@ def main(argv: list[str] | None = None) -> int:
             if not a.sim_template.exists():
                 raise SystemExit(f"--sim-template {a.sim_template} not found")
             slurm = SlurmConfig(a.sim_template.resolve(), a.sim_max_parallel, tuple(shlex.split(a.sim_sbatch_args)))
-        learner = ActiveLearner(get_task(a.task), _settings_from_args(a), a.workdir, karst_cmd=a.karst_cmd,
-                                workers=a.workers, run_timeout=a.run_timeout, slurm=slurm)
+        task, given = get_task(a.task), _given_options(r, argv)
+        _check_options(a, given, isinstance(task, RegressionTask))
+        runtime = dict(karst_cmd=a.karst_cmd, workers=a.workers, run_timeout=a.run_timeout, slurm=slurm)
+        if isinstance(task, RegressionTask):
+            settings = RegressionSettings(task=a.task, **{k: getattr(a, k) for k in REGRESSION_OPTIONS if k in given})
+            limits = Limits(a.deadline, a.max_rounds if "max_rounds" in given else None)
+            learner = RegressionLearner(task, settings, a.workdir, limits=limits, **runtime)
+        else:
+            learner = ActiveLearner(task, _settings_from_args(a), a.workdir, **runtime)
         result = learner.run(time_left=TimeLeft(a.time_left), round_time_guess=a.round_time_guess)
         print(f"[{result.status}] {result.message}\n{learner.summary()}")
         return {"checkpoint": EXIT_CHECKPOINT, "waiting": EXIT_WAITING}.get(result.status, EXIT_FINISHED)
@@ -157,8 +209,14 @@ def main(argv: list[str] | None = None) -> int:
     elif a.command == "relabel":
         print(_learner_for(a.workdir).relabel(a.labeler))
         print("labels changed: run `run_al.py evaluate` to recompute curve.csv")
+    elif a.command == "retry":
+        n = retry_failed(_learner_for(a.workdir))
+        print(f"{n} failed simulations set back to pending")
     elif a.command == "evaluate":
         learner = _learner_for(a.workdir)
+        if isinstance(learner, RegressionLearner):
+            print("regression experiment: see history.csv and positions.csv in the workdir")
+            return 1
         if not learner.s.evaluate:
             print("this experiment was run with evaluate = False")
             return 1

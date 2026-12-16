@@ -10,3 +10,4 @@ regime_map.csv
 karst/bin/
 karst/**/*.o
 karst/**/*.a
+data/

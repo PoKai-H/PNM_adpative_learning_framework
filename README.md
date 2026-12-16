@@ -114,6 +114,26 @@ sbatch -A adeshwal slurm/al_controller.sbatch --task pd --workdir runs/pd_gp ...
   If the array is still queued or running, the step only waits for it (no second submission).
 - `python run_al.py status <workdir>` shows the current simulation job; logs are in `<workdir>/slurm_logs/`.
 
+**Regression AL (`--task pd_volume`).** Models a measured number, the total dissolved volume ΔV, instead of regime labels, and
+samples where it changes fast and is still uncertain. Design, formulas and open points: [regression_al_log.md](regression_al_log.md).
+It needs `data/regime_dissolution_summary_seed_21-30.csv` (`data/` is not in git: copy the file to the server).
+
+```bash
+# controller chain; stops submitting when a round might not end before the deadline
+sbatch -A adeshwal slurm/al_controller.sbatch --task pd_volume --workdir runs/volume \
+       --deadline $(date -d '+24 hours' +%FT%H:%M) --sim-sbatch-args "-p msismall --time=12:00:00 --mem=15G"
+# or inside an interactive session
+env/bin/python run_al.py run --task pd_volume --workdir runs/volume --workers 6
+env/bin/python tools/plot_regression.py runs/volume      # runs/volume/figures/{maps,cuts,history}.png
+```
+
+- A simulation counts only if it reached karst's stop criterion; otherwise it is `failed`, with the reason, and gets no value.
+- To continue, run the same command with a later `--deadline` (or a higher `--max-rounds`). `--executor slurm` needs one of them.
+- If every simulation of a round fails, the loop stops. Fix the cause, `run_al.py retry <workdir>`, then run again.
+- Disk: roughly 10-14 GB per round (raw output is kept, large files are gzipped).
+- Results: `runs.csv` (one row per simulation), `history.csv` (prediction error per round), `positions.csv` (steepest rise and
+  peak of ΔV), `rounds/round_*/candidates.csv` (what the model knew and why each point was selected).
+
 **Other commands**:
 
 ```bash

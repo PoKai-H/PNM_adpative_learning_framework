@@ -13,9 +13,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-# time_evolution.out columns (Network::write_time_step_properties, analysis.cc)
+# time_evolution.out columns (Network::write_time_step_properties, analysis.cc), as the installed karst writes
+# them. Other karst versions append columns (e.g. Va1_tot), so files are read by their header line.
 TIME_EVOLUTION_COLUMNS = ["step", "time", "time_dt_unit", "Q", "P", "VA_tot", "VE_tot", "VX_tot", "plots",
-                          "percolation", "sim_state", "porosity", "d_in_max", "d_out_max", "Va1_tot"]
+                          "percolation", "sim_state", "porosity", "d_in_max", "d_out_max"]
 # pattern_analysis.out columns (Network::write_pattern_properties, analysis.cc)
 PATTERN_COLUMNS = ["step", "time", "time_dt_unit", "diss_pattern_l", "preci_pattern_l",
                    "horton_diss", "horton_preci"]
@@ -88,7 +89,20 @@ def _read_table(path: Path, columns: list[str]) -> pd.DataFrame | None:
 
 
 def read_time_evolution(run_dir: Path) -> pd.DataFrame | None:
-    return _read_table(Path(run_dir) / "time_evolution.out", TIME_EVOLUTION_COLUMNS)
+    """time_evolution.out with the columns named in its header line."""
+    path = Path(run_dir) / "time_evolution.out"
+    if not path.exists():
+        return None
+    with path.open(errors="replace") as f:
+        header = [c.replace("time*dt_unit", "time_dt_unit") for c in f.readline().lstrip("#").split()]
+    table = _read_table(path, header if "VA_tot" in header else TIME_EVOLUTION_COLUMNS)
+    if table is not None and {"sim_state", "porosity"} <= set(table.columns):
+        # the karst of the original PD runs writes these two values in the opposite order of its header;
+        # sim_state is always a whole number, the porosity of the initial network never is
+        state, porosity = table["sim_state"].iloc[0], table["porosity"].iloc[0]
+        if state != round(state) and porosity == round(porosity):
+            table = table.rename(columns={"sim_state": "porosity", "porosity": "sim_state"})
+    return table
 
 
 def read_pattern_analysis(run_dir: Path) -> pd.DataFrame | None:

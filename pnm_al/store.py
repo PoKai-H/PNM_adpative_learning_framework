@@ -35,13 +35,16 @@ def atomic_write_text(path: Path, text: str) -> None:
 
 
 class ResultStore:
-    def __init__(self, workdir: Path, param_names: list[str], classes: list[str]) -> None:
+    def __init__(self, workdir: Path, param_names: list[str], classes: list[str],
+                 value_columns: Iterable[str] = ()) -> None:
         self.workdir = Path(workdir)
         self.workdir.mkdir(parents=True, exist_ok=True)
         self.param_names = list(param_names)
         self.classes = list(classes)
         self.path = self.workdir / "runs.csv"
-        self.columns = ["run_id", "point_id", *_NUMERIC, *self.param_names, *_TEXT[2:], "runtime_s"]
+        self.value_columns = list(value_columns)          # measured numbers (regression experiments)
+        self.columns = ["run_id", "point_id", *_NUMERIC, *self.param_names, *_TEXT[2:], "runtime_s",
+                        *self.value_columns]
         if self.path.exists():
             df = pd.read_csv(self.path, dtype={c: str for c in _TEXT}, keep_default_na=False)
             missing = set(self.columns) - set(df.columns)
@@ -72,7 +75,7 @@ class ResultStore:
                     raise ValueError(f"run record is missing {c!r}: {rec}")
             if rec["status"] not in STATUSES:
                 raise ValueError(f"unknown status {rec['status']!r}")
-            row = {c: "" for c in _TEXT} | {"runtime_s": ""}
+            row = {c: "" for c in _TEXT} | {"runtime_s": ""} | {c: "" for c in self.value_columns}
             row.update({c: rec[c] for c in self.columns if c in rec})
             row["created"] = row["updated"] = _now()
             rows.append(row)
@@ -88,7 +91,7 @@ class ResultStore:
     def update_many(self, updates: Mapping[str, Mapping[str, Any]]) -> None:
         if not updates:
             return
-        self._df = self._df.astype({"runtime_s": object})
+        self._df = self._df.astype({c: object for c in ["runtime_s", *self.value_columns]})
         index = {rid: i for i, rid in zip(self._df.index, self._df["run_id"])}
         for run_id, fields in updates.items():
             for key, value in fields.items():
@@ -127,6 +130,17 @@ class ResultStore:
         params = (df.drop_duplicates("point_id").set_index("point_id")
                   .loc[point_ids, self.param_names].astype(float).reset_index(drop=True))
         return params, counts, point_ids
+
+    def value_points(self, column: str, max_round: int | None = None) -> pd.DataFrame:
+        """Per point with a value: parameters, mean, sd (nan for one seed) and n over its seeds."""
+        df = self.by_status("labeled")
+        if max_round is not None:
+            df = df[df["round"].astype(int) <= max_round]
+        df = df.assign(_v=pd.to_numeric(df[column], errors="coerce")).dropna(subset="_v").sort_values("run_id",
+                                                                                                      kind="stable")
+        out = df.groupby("point_id", sort=False).agg(**{p: (p, "first") for p in self.param_names},
+                                                     mean=("_v", "mean"), sd=("_v", "std"), n=("_v", "size"))
+        return out.astype({p: float for p in self.param_names}).reset_index()
 
     def active_point_ids(self) -> set[str]:
         """Points with a run that is not failed (not proposed again)."""

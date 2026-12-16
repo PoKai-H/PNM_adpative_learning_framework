@@ -57,6 +57,7 @@ class KarstSimulator:
         self.param_names = list(param_names)
         self.known_keys = known_keys
         self.mode = mode
+        self.compress = False               # True: gzip the large outputs after a successful run
         base_text = self.base_config.read_text()
         self.base_lines = len(base_text.rstrip("\n").splitlines())   # prepare() appends after these
         self.base_unknown: set[str] = set()
@@ -85,7 +86,10 @@ class KarstSimulator:
 
     def command(self) -> str:
         # -P 0: no ps2pdf / gzip at the end (ghostscript is usually missing on compute nodes)
-        return f"{self.karst_cmd} -C config.txt -V {shlex.quote(self.mode)} -P 0 > run_output.txt 2> run_errors.txt"
+        run = f"{self.karst_cmd} -C config.txt -V {shlex.quote(self.mode)} -P 0 > run_output.txt 2> run_errors.txt"
+        # a 200x200 run writes ~2 GB of text, ~0.5 GB compressed; the files read by the loop stay as they are
+        return run + (" && { find . -type f \\( -name '*.out' -o -name '*.ps' \\) -size +1024k ! -name time_evolution.out "
+                      "! -name pattern_analysis.out -exec gzip -f {} + ; true; }" if self.compress else "")
 
     def check(self, run_dir: Path) -> list[str]:
         """karst's parse complaints about *our* lines (base-config lines were accepted up front)."""

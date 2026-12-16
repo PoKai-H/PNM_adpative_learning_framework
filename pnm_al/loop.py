@@ -128,7 +128,7 @@ class ActiveLearner:
             saved = json.loads(path.read_text())
             # keys added in newer versions are missing from old settings.json: treat as their default
             defaults = {f.name: (f.default_factory() if f.default_factory is not MISSING else f.default)
-                        for f in fields(Settings)}
+                        for f in fields(type(self.s))}
             diff = {k: (saved.get(k, defaults[k]), v) for k, v in current.items() if saved.get(k, defaults[k]) != v}
             if diff:
                 raise ValueError(f"{self.workdir} was started with other settings {diff} (saved, now); "
@@ -594,6 +594,21 @@ class ActiveLearner:
         if self.state["map_changes"]:
             lines.append("map change per round: " + ", ".join(f"{c:.4f}" for c in self.state["map_changes"]))
         return "\n".join(lines)
+
+
+def retry_failed(learner: ActiveLearner) -> int:
+    """Set the failed simulations back to pending, so the next `run` executes them again."""
+    failed = learner.store.by_status("failed")
+    failed = failed[failed["run_dir"] != ""]
+    for d in failed["run_dir"]:
+        for marker in ("DONE", "FAILED"):
+            (Path(d) / marker).unlink(missing_ok=True)
+    learner.store.update_many({i: {"status": "pending", "warnings": "", "runtime_s": ""} for i in failed["run_id"]})
+    if len(failed):
+        learner.state["sim_job"] = {}
+        learner.state["finished"], learner.state["finish_reason"] = False, ""
+        learner.state.save()
+    return len(failed)
 
 
 def load_settings(workdir: Path) -> Settings:

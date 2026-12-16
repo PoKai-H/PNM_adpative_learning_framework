@@ -5,7 +5,8 @@ import importlib
 
 from pnm_al.task import Task
 
-TASKS = {"pd": "tasks.pd_withmerge"}
+TASKS = {"pd": "tasks.pd_withmerge",             # regime classification
+         "pd_volume": "tasks.pd_volume"}         # regression of the dissolved volume
 
 
 def get_task(name: str) -> Task:

@@ -66,12 +66,14 @@ def main() -> int:
 
     n_y = float(values.get("N_y", "10").rstrip(";"))
     pattern_frac, dissolved = toy_outputs(float(values.get("Da", "1")), float(values.get("G1", "1")), n_y)
-    va0, steps = 1000.0, 5
+    va0, steps = 39000.0, 5
     with open("time_evolution.out", "w") as f:
         f.write("#" + "".join(f"{c:>15}" for c in TIME_EVOLUTION_COLUMNS) + "\n#  ---\n")
         for s in range(steps + 1):
             va = va0 * (1 - dissolved * s / steps)
-            row = [s, s * 0.1, s * 0.01, 100, 99, va, 0, 0, s, 0, 1, 0.3 + 0.1 * s / steps, 0.1, 0.1, 0]
+            # the last step reaches karst's stop criterion (d_out_max >= d_d_dis * d0 = 1.0)
+            row = [s, s * 0.1, s * 0.01, 100, 99, va, 0, 0, s, 0, 1, 0.3 + 0.1 * s / steps, 0.1,
+                   1.2 if s == steps else 0.1]
             f.write("".join(f"{v:>15.6g}" for v in row) + "\n")
     with open("pattern_analysis.out", "w") as f:
         f.write("#" + "".join(f"{c:>15}" for c in PATTERN_COLUMNS) + "\n#  ---\n")

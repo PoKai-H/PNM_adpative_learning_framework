@@ -148,3 +148,44 @@ def select_batch(scores: np.ndarray, X_unit: np.ndarray, q: int, radius: float,
             d2 = ((X_unit - X_unit[i]) ** 2).sum(axis=1)
             s = s * (1.0 - np.exp(-d2 / radius**2))
     return chosen
+
+
+# ---------------------------------------------------------------- regression AL (pnm_al/regression.py)
+REGRESSION_ACQUISITIONS = ("gradient_uncertainty", "uncertainty")
+
+
+def gradient_uncertainty(sd: np.ndarray, grad_mean: np.ndarray, grad_var: np.ndarray) -> np.ndarray:
+    """sd * sqrt(E|gradient|^2): large where y changes fast (or may do so) and is not known well yet."""
+    return np.asarray(sd) * np.sqrt((np.asarray(grad_mean) ** 2).sum(axis=1) + np.asarray(grad_var).sum(axis=1))
+
+
+def select_with_quota(scores: np.ndarray, sd: np.ndarray, coords: np.ndarray, q: int, radius: float,
+                      available: np.ndarray, n_uncertainty: int = 0, region: np.ndarray | None = None,
+                      n_region: int = 0) -> list[tuple[int, str]]:
+    """Greedy batch as in :func:`select_batch` (distance in ``coords``), with reserved places.
+
+    Free places go to the highest score first. If fewer than ``n_region`` of those lie in ``region``, the
+    next places go to the best scores inside it; the last ``n_uncertainty`` places go to the largest ``sd``.
+    Returns (index, reason) pairs, reason = "score" | "region" | "uncertainty".
+    """
+    if n_uncertainty + n_region > q:
+        raise ValueError(f"the reserved places ({n_uncertainty} + {n_region}) exceed the batch size {q}")
+    region = np.zeros(len(scores), bool) if region is None else np.asarray(region, bool)
+    valid = np.asarray(available, bool) & np.isfinite(scores)
+    damping = np.ones(len(scores))
+    chosen: list[tuple[int, str]] = []
+    while len(chosen) < q and valid.any():
+        left = q - len(chosen)
+        missing = max(0, n_region - sum(bool(region[i]) for i, _ in chosen))
+        if left <= n_uncertainty:
+            values, mask, reason = sd, valid, "uncertainty"
+        elif left <= n_uncertainty + missing and (valid & region).any():
+            values, mask, reason = scores, valid & region, "region"
+        else:
+            values, mask, reason = scores, valid, "score"
+        i = int(np.argmax(np.where(mask, (values + _EPS) * damping, -np.inf)))
+        chosen.append((i, reason))
+        valid[i] = False
+        if radius > 0:
+            damping = damping * (1.0 - np.exp(-((coords - coords[i]) ** 2).sum(axis=1) / radius**2))
+    return chosen
